@@ -8,12 +8,15 @@ use Illuminate\Http\Resources\Json\JsonResource;
 
 class ErrorLogResource extends JsonResource
 {
+    /**
+     * @return array<string, mixed>
+     */
     public function toArray(Request $request): array
     {
         $rawLog = (string) ($this->technical_log ?? '');
         $lines = array_values(array_filter(
             array_map('trim', preg_split('/\r\n|\r|\n/', $rawLog) ?: []),
-            fn (string $line) => $line !== ''
+            fn (string $line): bool => $line !== ''
         ));
 
         if (count($lines) === 0) {
@@ -21,6 +24,7 @@ class ErrorLogResource extends JsonResource
         }
 
         $catMeta = MonitorFormat::categoryMeta((string) $this->category, 'log');
+        $latestTimestamp = $this->last_occurred_at ?? $this->occurred_at;
 
         return [
             'id' => $this->id,
@@ -44,10 +48,14 @@ class ErrorLogResource extends JsonResource
             'detail_summary' => $this->buildDetailSummary($lines),
             'wa_sent' => (bool) $this->wa_sent,
             'status' => $this->status,
+            'occurrence_count' => (int) ($this->occurrence_count ?? 1),
             'occurred_at' => $this->occurred_at?->toIso8601String(),
-            'formatted_occurred_table' => MonitorFormat::logTimestamp($this->occurred_at),
-            'formatted_occurred_drawer' => MonitorFormat::drawerTimestamp($this->occurred_at),
-            'formatted_time_wib' => MonitorFormat::timeWib($this->occurred_at, true),
+            'last_occurred_at' => $latestTimestamp?->toIso8601String(),
+            'resolved_at' => $this->resolved_at?->toIso8601String(),
+            'resolution_note' => $this->resolution_note,
+            'formatted_occurred_table' => MonitorFormat::logTimestamp($latestTimestamp),
+            'formatted_occurred_drawer' => MonitorFormat::drawerTimestamp($latestTimestamp),
+            'formatted_time_wib' => MonitorFormat::timeWib($latestTimestamp, true),
             'created_at' => $this->created_at?->toIso8601String(),
             'updated_at' => $this->updated_at?->toIso8601String(),
         ];

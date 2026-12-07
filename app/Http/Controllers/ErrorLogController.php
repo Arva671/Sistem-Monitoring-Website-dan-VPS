@@ -55,7 +55,11 @@ class ErrorLogController extends Controller
 
     public function resolve(ErrorLog $errorLog): RedirectResponse
     {
-        $errorLog->update(['status' => 'resolved']);
+        $errorLog->update([
+            'status' => 'resolved',
+            'resolved_at' => now(),
+            'resolution_note' => 'Ditandai selesai oleh Admin IT.',
+        ]);
 
         return back()->with('success', 'Insiden pada "'.$errorLog->target_name.'" telah ditandai selesai.');
     }
@@ -82,7 +86,9 @@ class ErrorLogController extends Controller
 
             fputcsv($handle, [
                 'ID',
-                'Waktu Kejadian (WIB)',
+                'Waktu Kejadian Awal (WIB)',
+                'Terakhir Terjadi (WIB)',
+                'Frekuensi',
                 'Tipe Target',
                 'Nama Target',
                 'Kategori Masalah',
@@ -96,9 +102,13 @@ class ErrorLogController extends Controller
             ]);
 
             foreach ($logs as $log) {
+                $latest = $log->last_occurred_at ?? $log->occurred_at;
+
                 fputcsv($handle, [
                     $log->id,
                     $log->occurred_at?->copy()->timezone('Asia/Jakarta')->format('Y-m-d H:i:s'),
+                    $latest?->copy()->timezone('Asia/Jakarta')->format('Y-m-d H:i:s'),
+                    $log->occurrence_count ?? 1,
                     strtoupper((string) $log->target_type),
                     $log->target_name,
                     $categoryLabels[$log->category] ?? $log->category,
@@ -121,6 +131,7 @@ class ErrorLogController extends Controller
     protected function buildFilteredQuery(Request $request): Builder
     {
         $query = ErrorLog::query()
+            ->orderByDesc('last_occurred_at')
             ->orderByDesc('occurred_at')
             ->orderByDesc('id');
 
@@ -135,11 +146,11 @@ class ErrorLogController extends Controller
         if ($request->filled('search')) {
             $term = '%'.trim($request->string('search')->toString()).'%';
             $query->where(function (Builder $q) use ($term): void {
-                $q->where('target_name', 'like', $term)
-                    ->orWhere('http_code', 'like', $term)
-                    ->orWhere('initial_url', 'like', $term)
-                    ->orWhere('redirect_url', 'like', $term)
-                    ->orWhere('technical_log', 'like', $term);
+                $q->whereLike('target_name', $term, caseSensitive: false)
+                    ->orWhereLike('http_code', $term, caseSensitive: false)
+                    ->orWhereLike('initial_url', $term, caseSensitive: false)
+                    ->orWhereLike('redirect_url', $term, caseSensitive: false)
+                    ->orWhereLike('technical_log', $term, caseSensitive: false);
             });
         }
 

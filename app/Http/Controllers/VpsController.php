@@ -6,6 +6,7 @@ use App\Http\Requests\StoreVpsRequest;
 use App\Http\Requests\UpdateVpsRequest;
 use App\Http\Resources\VpsServerResource;
 use App\Models\VpsServer;
+use App\Services\IncidentService;
 use App\Services\VpsMonitorService;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
@@ -13,7 +14,8 @@ use Illuminate\Http\RedirectResponse;
 class VpsController extends Controller
 {
     public function __construct(
-        protected VpsMonitorService $vpsMonitorService
+        protected VpsMonitorService $vpsMonitorService,
+        protected IncidentService $incidentService
     ) {}
 
     public function index(): View
@@ -41,6 +43,8 @@ class VpsController extends Controller
             'ip_address' => $validated['ip_address'],
             'agent_endpoint_url' => $validated['agent_endpoint_url'],
             'threshold_percent' => (int) $validated['threshold_percent'],
+            'check_interval_minutes' => (int) ($validated['check_interval_minutes'] ?? 5),
+            'is_active' => (bool) ($validated['is_active'] ?? true),
             'cpu_usage' => 0,
             'ram_usage' => 0,
             'disk_usage' => 0,
@@ -71,6 +75,8 @@ class VpsController extends Controller
             'ip_address' => $validated['ip_address'],
             'agent_endpoint_url' => $validated['agent_endpoint_url'],
             'threshold_percent' => $threshold,
+            'check_interval_minutes' => (int) ($validated['check_interval_minutes'] ?? $vpsServer->check_interval_minutes ?? 5),
+            'is_active' => (bool) ($validated['is_active'] ?? $vpsServer->is_active ?? true),
             'status' => $status,
         ]);
 
@@ -80,6 +86,7 @@ class VpsController extends Controller
     public function destroy(VpsServer $vpsServer): RedirectResponse
     {
         $name = $vpsServer->name;
+        $this->incidentService->detachDeletedTarget('vps', $vpsServer->id);
         $vpsServer->delete();
 
         return redirect()->route('vps.index')->with('success', 'Server VPS "'.$name.'" berhasil dihapus.');

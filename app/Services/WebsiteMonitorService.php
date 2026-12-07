@@ -2,7 +2,7 @@
 
 namespace App\Services;
 
-use App\Models\ErrorLog;
+use App\Models\MonitoringLog;
 use App\Models\Website;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\Http;
@@ -11,16 +11,34 @@ use Throwable;
 
 class WebsiteMonitorService
 {
+    /**
+     * Signatures indicating a suspended, parked, or broken page despite HTTP 200 OK.
+     *
+     * @var array<int, string>
+     */
+    private const INVALID_CONTENT_SIGNATURES = [
+        'account suspended',
+        'this account has been suspended',
+        'this domain has expired',
+        'domain is parked',
+        'buy this domain',
+        'parked free, courtesy of',
+        'fatal error:',
+        'parse error:',
+        '502 bad gateway',
+        '503 service unavailable',
+    ];
+
     public function __construct(
-        protected FonnteService $fonnteService
+        protected IncidentService $incidentService
     ) {}
 
     /**
-     * Check all registered websites sequentially.
+     * Check all active registered websites sequentially.
      */
     public function checkAll(): Collection
     {
-        $websites = Website::query()->orderBy('id')->get();
+        $websites = Website::query()->active()->orderBy('id')->get();
 
         foreach ($websites as $website) {
             $this->checkWebsite($website);
@@ -30,10 +48,236 @@ class WebsiteMonitorService
     }
 
     /**
-     * Run HTTP availability, anti-redirect domain verification, and optional
-     * dummy-account login endpoint check on a single website target.
+     * Run scheduled checks only on active websites whose check interval is due.
+     *
+     * @return array{checked: int, skipped: int, healthy: int, incidents: int, resolved: int}
+     */
+    public function checkDue(bool $force = false): array
+    {
+        $websites = Website::query()->active()->orderBy('id')->get();
+        $summary = [
+            'checked' => 0,
+            'skipped' => 0,
+            'healthy' => 0,
+            'incidents' => 0,
+            'resolved' => 0,
+        ];
+
+        $now = now();
+
+        foreach ($websites as $website) {
+            if (! $force && ! $website->isDueForCheck($now)) {
+                $summary['skipped']++;
+
+                continue;
+            }
+
+            $wasProblematic = $website->isProblematic();
+            $checked = $this->checkWebsite($website);
+            $summary['checked']++;
+
+            if ($checked->isHealthy()) {
+                $summary['healthy']++;
+                if ($wasProblematic) {
+                    $summary['resolved']++;
+                }
+            } else {
+                $summary['incidents']++;
+            }
+        }
+
+        return $summary;
+    }
+
+    /**
+     * Run HTTP availability, anti-redirect verification, HTML content integrity validation,
+     * and optional dummy-account login endpoint check on a single website target.
      */
     public function checkWebsite(Website $website): Website
+    {
+        $targetDisplay = parse_url($website->url, PHP_URL_HOST) ?: $website->name;
+        $liveProbe = $this->inspectLiveEndpoint($website, $targetDisplay);
+
+        $httpStatus = $liveProbe['http_status'];
+        $liveStatus = $liveProbe['live_status'];
+        $contentStatus = $liveProbe['content_status'];
+        $redirectTargetUrl = $liveProbe['redirect_target_url'];
+        $responseTimeMs = $liveProbe['response_time_ms'];
+        $detectedTechStack = $liveProbe['detected_tech_stack'];
+
+        $loginStatus = 'na';
+        if ($website->check_category === 'live_and_system') {
+            if ($liveStatus !== 'online') {
+                $loginStatus = 'failed';
+            } else {
+                $loginCheck = $this->performDummyLoginCheck($website, $targetDisplay);
+                $loginStatus = $loginCheck['status'];
+                if (isset($loginCheck['total_ms']) && $responseTimeMs !== null) {
+                    $responseTimeMs = max($responseTimeMs, $loginCheck['total_ms']);
+                }
+            }
+        }
+
+        $isHealthy = $liveStatus === 'online' && $loginStatus !== 'failed';
+        $consecutiveFailures = $isHealthy ? 0 : ((int) $website->consecutive_failures + 1);
+
+        $updatePayload = [
+            'http_status' => $httpStatus,
+            'live_status' => $liveStatus,
+            'content_status' => $contentStatus,
+            'redirect_target_url' => $redirectTargetUrl,
+            'login_status' => $loginStatus,
+            'response_time_ms' => $responseTimeMs,
+            'consecutive_failures' => $consecutiveFailures,
+            'last_checked_at' => now(),
+        ];
+
+        if (empty($website->tech_stack) && $detectedTechStack !== null) {
+            $updatePayload['tech_stack'] = $detectedTechStack;
+        }
+
+        $website->update($updatePayload);
+
+        $telemetryStatus = $liveStatus === 'online' && $loginStatus === 'failed'
+            ? 'login_failed'
+            : $liveStatus;
+
+        MonitoringLog::query()->create([
+            'target_type' => 'website',
+            'target_id' => $website->id,
+            'target_name' => $targetDisplay,
+            'check_category' => $website->check_category,
+            'status' => $telemetryStatus,
+            'is_healthy' => $isHealthy,
+            'http_status' => $httpStatus,
+            'login_status' => $loginStatus,
+            'response_time_ms' => $responseTimeMs,
+            'summary' => $this->buildMonitoringSummary($liveStatus, $loginStatus, $httpStatus, $responseTimeMs),
+            'details' => [
+                'url' => $website->url,
+                'content_status' => $contentStatus,
+                'redirect_target_url' => $redirectTargetUrl,
+            ],
+            'checked_at' => now(),
+        ]);
+
+        if ($isHealthy) {
+            $this->incidentService->resolveTargetIncidents(
+                'website',
+                $website->id,
+                $targetDisplay,
+                sprintf('HTTP %s (%d ms)', $httpStatus ?: 200, $responseTimeMs ?? 0)
+            );
+        } elseif ($liveStatus === 'online' && $loginStatus === 'failed') {
+            $this->incidentService->resolveTargetIncidents(
+                'website',
+                $website->id,
+                $targetDisplay,
+                null,
+                ['website_down', 'redirect_detected'],
+                false
+            );
+        }
+
+        return $website->fresh();
+    }
+
+    /**
+     * Validate HTML body content for blank pages, suspended/parked pages, or missing keywords.
+     *
+     * @return array{valid: bool, reason?: string}
+     */
+    public function validateHtmlContent(string $body, ?string $expectedKeyword = null): array
+    {
+        $trimmed = trim($body);
+        if ($trimmed === '') {
+            return [
+                'valid' => false,
+                'reason' => 'Halaman mengembalikan HTTP 200 tetapi isi konten HTML kosong (blank page).',
+            ];
+        }
+
+        $lower = mb_strtolower($trimmed);
+        foreach (self::INVALID_CONTENT_SIGNATURES as $signature) {
+            if (str_contains($lower, $signature)) {
+                return [
+                    'valid' => false,
+                    'reason' => sprintf('Terdeteksi konten error/parkir/suspended pada halaman ("%s").', $signature),
+                ];
+            }
+        }
+
+        if ($expectedKeyword !== null && trim($expectedKeyword) !== '') {
+            $keyword = trim($expectedKeyword);
+            if (mb_stripos($trimmed, $keyword) === false) {
+                return [
+                    'valid' => false,
+                    'reason' => sprintf('Kata kunci wajib "%s" tidak ditemukan di konten halaman.', $keyword),
+                ];
+            }
+        }
+
+        return ['valid' => true];
+    }
+
+    /**
+     * Detect a target URL from HTML <meta http-equiv="refresh"> if present.
+     */
+    public function extractMetaRefreshUrl(string $body, string $baseUrl): ?string
+    {
+        if (preg_match('/<meta[^>]+http-equiv=["\']?refresh["\']?[^>]+content=["\'][^"\']*url\s*=\s*([^"\'\s>]+)/i', $body, $matches) === 1) {
+            return $this->resolveRedirectUrl($baseUrl, trim($matches[1]));
+        }
+
+        if (preg_match('/<meta[^>]+content=["\'][^"\']*url\s*=\s*([^"\'\s>]+)[^>]+http-equiv=["\']?refresh["\']?/i', $body, $matches) === 1) {
+            return $this->resolveRedirectUrl($baseUrl, trim($matches[1]));
+        }
+
+        return null;
+    }
+
+    /**
+     * Guess the website tech stack from HTTP response headers and HTML markers.
+     *
+     * @param  array<string, array<int, string>|string>  $headers
+     */
+    public function detectTechStack(array $headers, string $body): ?string
+    {
+        $lowerBody = mb_strtolower($body);
+        $headerLine = mb_strtolower(json_encode($headers) ?: '');
+
+        if (str_contains($lowerBody, '/wp-content/') || str_contains($lowerBody, '/wp-includes/')) {
+            return 'WordPress';
+        }
+
+        if (str_contains($lowerBody, '/_next/static') || str_contains($headerLine, 'next.js')) {
+            return 'Next.js';
+        }
+
+        if (str_contains($headerLine, 'express') || str_contains($headerLine, 'node')) {
+            return 'Node.js';
+        }
+
+        if (str_contains($headerLine, 'laravel_session') || str_contains($headerLine, 'xsrf-token')) {
+            return 'Laravel';
+        }
+
+        return null;
+    }
+
+    /**
+     * Probe target URL for availability, redirect domain integrity, and valid HTML content.
+     *
+     * @return array{
+     *     http_status: int|null,
+     *     live_status: string,
+     *     content_status: string,
+     *     redirect_target_url: string|null,
+     *     response_time_ms: int|null,
+     *     detected_tech_stack: string|null
+     * }
+     */
+    protected function inspectLiveEndpoint(Website $website, string $targetDisplay): array
     {
         $targetUrl = trim($website->url);
         $expectedHost = $this->normalizeHost($targetUrl);
@@ -44,8 +288,10 @@ class WebsiteMonitorService
         $startNs = hrtime(true);
         $httpStatus = null;
         $liveStatus = 'down';
+        $contentStatus = 'down';
         $redirectTargetUrl = null;
         $responseTimeMs = null;
+        $detectedTechStack = null;
 
         try {
             while ($hop <= $maxSameHostHops) {
@@ -69,9 +315,10 @@ class WebsiteMonitorService
 
                     if ($resolvedLocation === '' || ($redirectHost !== '' && $redirectHost !== $expectedHost)) {
                         $liveStatus = 'redirect';
+                        $contentStatus = 'redirect';
                         $redirectTargetUrl = $resolvedLocation ?: ($locationHeader ?: 'URL tujuan tidak diketahui');
 
-                        $this->recordIncident($website, [
+                        $this->incidentService->recordOrUpdateIncident('website', $website->id, $targetDisplay, [
                             'category' => 'redirect_detected',
                             'http_code' => $this->formatHttpCode($httpStatus),
                             'response_time_ms' => $responseTimeMs,
@@ -87,13 +334,14 @@ class WebsiteMonitorService
                         break;
                     }
 
-                    // Canonical redirect within the exact same domain (e.g. http -> https or non-www -> www)
                     $currentUrl = $resolvedLocation;
                     $hop++;
 
                     if ($hop > $maxSameHostHops) {
                         $liveStatus = 'down';
-                        $this->recordIncident($website, [
+                        $contentStatus = 'down';
+
+                        $this->incidentService->recordOrUpdateIncident('website', $website->id, $targetDisplay, [
                             'category' => 'website_down',
                             'http_code' => $this->formatHttpCode($httpStatus),
                             'response_time_ms' => $responseTimeMs,
@@ -111,13 +359,62 @@ class WebsiteMonitorService
                 }
 
                 if ($httpStatus >= 200 && $httpStatus < 400) {
+                    $body = (string) $response->body();
+                    $metaRefreshUrl = $this->extractMetaRefreshUrl($body, $currentUrl);
+
+                    if ($metaRefreshUrl !== null) {
+                        $metaHost = $this->normalizeHost($metaRefreshUrl);
+                        if ($metaHost !== '' && $metaHost !== $expectedHost) {
+                            $liveStatus = 'redirect';
+                            $contentStatus = 'redirect';
+                            $redirectTargetUrl = $metaRefreshUrl;
+
+                            $this->incidentService->recordOrUpdateIncident('website', $website->id, $targetDisplay, [
+                                'category' => 'redirect_detected',
+                                'http_code' => $this->formatHttpCode($httpStatus),
+                                'response_time_ms' => $responseTimeMs,
+                                'initial_url' => $targetUrl,
+                                'redirect_url' => $metaRefreshUrl,
+                                'technical_log' => implode("\n", [
+                                    sprintf('GET %s HTTP/1.1', $this->extractPath($currentUrl)),
+                                    sprintf('HTTP/1.1 %s', $this->formatHttpCode($httpStatus)),
+                                    sprintf('Meta Refresh Target: %s', $metaRefreshUrl),
+                                    sprintf('Validasi Konten: Gagal (Meta redirect ke domain asing %s)', $metaHost),
+                                ]),
+                            ]);
+                            break;
+                        }
+                    }
+
+                    $contentCheck = $this->validateHtmlContent($body, $website->expected_keyword);
+                    if (! $contentCheck['valid']) {
+                        $liveStatus = 'down';
+                        $contentStatus = 'invalid';
+
+                        $this->incidentService->recordOrUpdateIncident('website', $website->id, $targetDisplay, [
+                            'category' => 'website_down',
+                            'http_code' => $this->formatHttpCode($httpStatus),
+                            'response_time_ms' => $responseTimeMs,
+                            'initial_url' => $targetUrl,
+                            'technical_log' => implode("\n", [
+                                sprintf('GET %s HTTP/1.1', $this->extractPath($currentUrl)),
+                                sprintf('HTTP/1.1 %s', $this->formatHttpCode($httpStatus)),
+                                'Validasi Konten: Gagal ('.($contentCheck['reason'] ?? 'Konten halaman tidak valid').')',
+                            ]),
+                        ]);
+                        break;
+                    }
+
                     $liveStatus = 'online';
+                    $contentStatus = 'valid';
                     $redirectTargetUrl = null;
+                    $detectedTechStack = $this->detectTechStack($response->headers(), $body);
                 } else {
                     $liveStatus = 'down';
+                    $contentStatus = 'down';
                     $redirectTargetUrl = null;
 
-                    $this->recordIncident($website, [
+                    $this->incidentService->recordOrUpdateIncident('website', $website->id, $targetDisplay, [
                         'category' => 'website_down',
                         'http_code' => $this->formatHttpCode($httpStatus),
                         'response_time_ms' => $responseTimeMs,
@@ -136,10 +433,11 @@ class WebsiteMonitorService
         } catch (Throwable $e) {
             $responseTimeMs = (int) round((hrtime(true) - $startNs) / 1_000_000);
             $liveStatus = 'down';
+            $contentStatus = 'down';
             $httpStatus = null;
             $redirectTargetUrl = null;
 
-            $this->recordIncident($website, [
+            $this->incidentService->recordOrUpdateIncident('website', $website->id, $targetDisplay, [
                 'category' => 'website_down',
                 'http_code' => 'Connection Error',
                 'response_time_ms' => $responseTimeMs,
@@ -153,43 +451,27 @@ class WebsiteMonitorService
             ]);
         }
 
-        // Step 2: Check System Function / Automated Dummy Login if configured
-        $loginStatus = 'na';
-        if ($website->check_category === 'live_and_system') {
-            if ($liveStatus !== 'online') {
-                $loginStatus = 'failed';
-            } else {
-                $loginCheck = $this->performDummyLoginCheck($website);
-                $loginStatus = $loginCheck['status'];
-                if (isset($loginCheck['total_ms']) && $responseTimeMs !== null) {
-                    $responseTimeMs = max($responseTimeMs, $loginCheck['total_ms']);
-                }
-            }
-        }
-
-        $website->update([
+        return [
             'http_status' => $httpStatus,
             'live_status' => $liveStatus,
+            'content_status' => $contentStatus,
             'redirect_target_url' => $redirectTargetUrl,
-            'login_status' => $loginStatus,
             'response_time_ms' => $responseTimeMs,
-            'last_checked_at' => now(),
-        ]);
-
-        return $website->fresh();
+            'detected_tech_stack' => $detectedTechStack,
+        ];
     }
 
     /**
-     * Execute automated POST request against the website's login endpoint using
+     * Execute automated POST request against the website's login/register endpoint using
      * the stored dummy monitoring credentials.
      *
      * @return array{status: string, total_ms?: int}
      */
-    protected function performDummyLoginCheck(Website $website): array
+    protected function performDummyLoginCheck(Website $website, string $targetDisplay): array
     {
         $endpoint = trim((string) $website->login_endpoint_url);
         if ($endpoint === '') {
-            $this->recordIncident($website, [
+            $this->incidentService->recordOrUpdateIncident('website', $website->id, $targetDisplay, [
                 'category' => 'login_failed',
                 'http_code' => 'Endpoint Kosong',
                 'response_time_ms' => 0,
@@ -229,6 +511,7 @@ class WebsiteMonitorService
             $explicitJsonFailure = is_array($json) && (
                 (array_key_exists('success', $json) && $json['success'] === false)
                 || (isset($json['status']) && in_array(strtolower((string) $json['status']), ['error', 'fail', 'failed'], true))
+                || (! empty($json['errors']) && is_array($json['errors']))
             );
 
             $sameDomainRedirectSuccess = in_array($status, [302, 303], true)
@@ -243,7 +526,7 @@ class WebsiteMonitorService
                 ? 'Respons JSON menolak autentikasi akun simulasi'
                 : 'Endpoint autentikasi mengembalikan status '.$codeLabel;
 
-            $this->recordIncident($website, [
+            $this->incidentService->recordOrUpdateIncident('website', $website->id, $targetDisplay, [
                 'category' => 'login_failed',
                 'http_code' => $codeLabel,
                 'response_time_ms' => $elapsedMs,
@@ -260,7 +543,7 @@ class WebsiteMonitorService
         } catch (Throwable $e) {
             $elapsedMs = (int) round((hrtime(true) - $loginStartNs) / 1_000_000);
 
-            $this->recordIncident($website, [
+            $this->incidentService->recordOrUpdateIncident('website', $website->id, $targetDisplay, [
                 'category' => 'login_failed',
                 'http_code' => 'Timeout / Error',
                 'response_time_ms' => $elapsedMs,
@@ -276,33 +559,30 @@ class WebsiteMonitorService
         }
     }
 
-    /**
-     * Persist an ErrorLog record and dispatch Fonnte WhatsApp notification.
-     *
-     * @param  array<string, mixed>  $attributes
-     */
-    protected function recordIncident(Website $website, array $attributes): ErrorLog
-    {
-        $targetDisplay = parse_url($website->url, PHP_URL_HOST) ?: $website->name;
+    protected function buildMonitoringSummary(
+        string $liveStatus,
+        string $loginStatus,
+        ?int $httpStatus,
+        ?int $responseTimeMs
+    ): string {
+        if ($liveStatus === 'redirect') {
+            return 'Terdeteksi redirect ke URL asing';
+        }
 
-        $log = ErrorLog::query()->create([
-            'target_type' => 'website',
-            'target_id' => $website->id,
-            'target_name' => $targetDisplay,
-            'category' => $attributes['category'],
-            'http_code' => $attributes['http_code'] ?? null,
-            'response_time_ms' => $attributes['response_time_ms'] ?? null,
-            'initial_url' => $attributes['initial_url'] ?? $website->url,
-            'redirect_url' => $attributes['redirect_url'] ?? null,
-            'technical_log' => $attributes['technical_log'] ?? null,
-            'wa_sent' => false,
-            'status' => 'unresolved',
-            'occurred_at' => now(),
-        ]);
+        if ($liveStatus === 'down') {
+            return $httpStatus ? sprintf('Website bermasalah (HTTP %d)', $httpStatus) : 'Website tidak dapat diakses';
+        }
 
-        $this->fonnteService->sendIncidentAlert($log);
+        if ($loginStatus === 'failed') {
+            return 'Halaman aktif tetapi simulasi login gagal';
+        }
 
-        return $log;
+        return sprintf(
+            'Website normal (HTTP %d • %d ms)%s',
+            $httpStatus ?: 200,
+            $responseTimeMs ?? 0,
+            $loginStatus === 'success' ? ' • Login OK' : ''
+        );
     }
 
     protected function isRedirectStatus(int $status): bool

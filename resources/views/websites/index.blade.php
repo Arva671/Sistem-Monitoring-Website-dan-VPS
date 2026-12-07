@@ -155,7 +155,7 @@
                                     <strong>{{ $website['name'] }}</strong>
                                     <span class="cell-sub mono">{{ $website['domain'] }}</span>
                                 </td>
-                                <td>{{ $website['tech_stack'] }}</td>
+                                <td>{{ $website['tech_stack'] ?: '-' }}</td>
                                 <td>
                                     @if($website['check_category'] === 'live_and_system')
                                         <span class="badge tone-accent">Live + Fungsi Sistem</span>

@@ -26,7 +26,7 @@ class WhatsappSettingController extends Controller
     public function update(UpdateWhatsappSettingRequest $request): RedirectResponse
     {
         $validated = $request->validated();
-        $setting = WhatsappSetting::query()->first() ?? new WhatsappSetting();
+        $setting = WhatsappSetting::query()->first() ?? new WhatsappSetting;
 
         if (! empty($validated['clear_token'])) {
             $setting->fonnte_token = null;
@@ -42,6 +42,10 @@ class WhatsappSettingController extends Controller
         $setting->trigger_redirect = (bool) $validated['trigger_redirect'];
         $setting->trigger_login_failed = (bool) $validated['trigger_login_failed'];
         $setting->trigger_vps_full = (bool) $validated['trigger_vps_full'];
+        $setting->alert_cooldown_minutes = (int) ($validated['alert_cooldown_minutes'] ?? $setting->alert_cooldown_minutes ?? 60);
+        $setting->notify_on_recovery = array_key_exists('notify_on_recovery', $validated)
+            ? (bool) $validated['notify_on_recovery']
+            : ($setting->notify_on_recovery ?? true);
         $setting->save();
 
         return redirect()->route('whatsapp.index')->with('success', 'Pengaturan integrasi WhatsApp Fonnte berhasil disimpan.');

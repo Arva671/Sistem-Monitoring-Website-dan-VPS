@@ -13,15 +13,24 @@ class UpdateWhatsappSettingRequest extends FormRequest
 
     protected function prepareForValidation(): void
     {
-        $this->merge([
+        $merged = [
             'is_active' => $this->boolean('is_active'),
             'trigger_website_down' => $this->boolean('trigger_website_down'),
             'trigger_redirect' => $this->boolean('trigger_redirect'),
             'trigger_login_failed' => $this->boolean('trigger_login_failed'),
             'trigger_vps_full' => $this->boolean('trigger_vps_full'),
-        ]);
+        ];
+
+        if ($this->has('notify_on_recovery')) {
+            $merged['notify_on_recovery'] = $this->boolean('notify_on_recovery');
+        }
+
+        $this->merge($merged);
     }
 
+    /**
+     * @return array<string, mixed>
+     */
     public function rules(): array
     {
         return [
@@ -33,9 +42,14 @@ class UpdateWhatsappSettingRequest extends FormRequest
             'trigger_redirect' => ['required', 'boolean'],
             'trigger_login_failed' => ['required', 'boolean'],
             'trigger_vps_full' => ['required', 'boolean'],
+            'alert_cooldown_minutes' => ['sometimes', 'integer', 'min:1', 'max:1440'],
+            'notify_on_recovery' => ['sometimes', 'boolean'],
         ];
     }
 
+    /**
+     * @return array<string, string>
+     */
     public function messages(): array
     {
         return [

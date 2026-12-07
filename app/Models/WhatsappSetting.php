@@ -14,12 +14,17 @@ class WhatsappSetting extends Model
         'trigger_redirect',
         'trigger_login_failed',
         'trigger_vps_full',
+        'alert_cooldown_minutes',
+        'notify_on_recovery',
     ];
 
     protected $hidden = [
         'fonnte_token',
     ];
 
+    /**
+     * @return array<string, string>
+     */
     protected function casts(): array
     {
         return [
@@ -29,6 +34,8 @@ class WhatsappSetting extends Model
             'trigger_redirect' => 'boolean',
             'trigger_login_failed' => 'boolean',
             'trigger_vps_full' => 'boolean',
+            'alert_cooldown_minutes' => 'integer',
+            'notify_on_recovery' => 'boolean',
         ];
     }
 
@@ -46,6 +53,8 @@ class WhatsappSetting extends Model
             'trigger_redirect' => true,
             'trigger_login_failed' => true,
             'trigger_vps_full' => true,
+            'alert_cooldown_minutes' => 60,
+            'notify_on_recovery' => true,
         ]);
     }
 }

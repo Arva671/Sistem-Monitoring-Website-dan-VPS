@@ -7,6 +7,9 @@ use Illuminate\Http\Resources\Json\JsonResource;
 
 class WhatsappSettingResource extends JsonResource
 {
+    /**
+     * @return array<string, mixed>
+     */
     public function toArray(Request $request): array
     {
         $token = (string) ($this->fonnte_token ?? '');
@@ -29,6 +32,8 @@ class WhatsappSettingResource extends JsonResource
             'trigger_redirect' => (bool) $this->trigger_redirect,
             'trigger_login_failed' => (bool) $this->trigger_login_failed,
             'trigger_vps_full' => (bool) $this->trigger_vps_full,
+            'alert_cooldown_minutes' => (int) ($this->alert_cooldown_minutes ?? 60),
+            'notify_on_recovery' => (bool) ($this->notify_on_recovery ?? true),
             'updated_at' => $this->updated_at?->toIso8601String(),
         ];
     }

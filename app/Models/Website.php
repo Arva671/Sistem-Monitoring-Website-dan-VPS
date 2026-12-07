@@ -2,11 +2,14 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\HasMonitoringSchedule;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Website extends Model
 {
+    use HasMonitoringSchedule;
+
     protected $fillable = [
         'name',
         'url',
@@ -16,11 +19,15 @@ class Website extends Model
         'dummy_email',
         'dummy_password',
         'check_interval_minutes',
+        'is_active',
+        'expected_keyword',
         'http_status',
         'live_status',
+        'content_status',
         'redirect_target_url',
         'login_status',
         'response_time_ms',
+        'consecutive_failures',
         'last_checked_at',
     ];
 
@@ -28,13 +35,18 @@ class Website extends Model
         'dummy_password',
     ];
 
+    /**
+     * @return array<string, string>
+     */
     protected function casts(): array
     {
         return [
             'dummy_password' => 'encrypted',
             'check_interval_minutes' => 'integer',
+            'is_active' => 'boolean',
             'http_status' => 'integer',
             'response_time_ms' => 'integer',
+            'consecutive_failures' => 'integer',
             'last_checked_at' => 'datetime',
         ];
     }
@@ -45,6 +57,18 @@ class Website extends Model
             ->where('target_type', 'website');
     }
 
+    public function monitoringLogs(): HasMany
+    {
+        return $this->hasMany(MonitoringLog::class, 'target_id')
+            ->where('target_type', 'website');
+    }
+
+    public function alertHistories(): HasMany
+    {
+        return $this->hasMany(AlertHistory::class, 'target_id')
+            ->where('target_type', 'website');
+    }
+
     public function isProblematic(): bool
     {
         if (in_array($this->live_status, ['down', 'redirect'], true)) {
@@ -52,5 +76,10 @@ class Website extends Model
         }
 
         return $this->check_category === 'live_and_system' && $this->login_status === 'failed';
+    }
+
+    public function isHealthy(): bool
+    {
+        return $this->live_status === 'online' && ! $this->isProblematic();
     }
 }

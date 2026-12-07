@@ -2,7 +2,7 @@
 
 namespace App\Services;
 
-use App\Models\ErrorLog;
+use App\Models\MonitoringLog;
 use App\Models\VpsServer;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\Http;
@@ -11,21 +11,63 @@ use Throwable;
 class VpsMonitorService
 {
     public function __construct(
-        protected FonnteService $fonnteService
+        protected IncidentService $incidentService
     ) {}
 
     /**
-     * Check all registered VPS servers sequentially.
+     * Check all active registered VPS servers sequentially.
      */
     public function checkAll(): Collection
     {
-        $servers = VpsServer::query()->orderBy('id')->get();
+        $servers = VpsServer::query()->active()->orderBy('id')->get();
 
         foreach ($servers as $server) {
             $this->checkServer($server);
         }
 
         return VpsServer::query()->orderByDesc('created_at')->get();
+    }
+
+    /**
+     * Run scheduled checks only on active VPS servers whose interval is due.
+     *
+     * @return array{checked: int, skipped: int, healthy: int, incidents: int, resolved: int}
+     */
+    public function checkDue(bool $force = false): array
+    {
+        $servers = VpsServer::query()->active()->orderBy('id')->get();
+        $summary = [
+            'checked' => 0,
+            'skipped' => 0,
+            'healthy' => 0,
+            'incidents' => 0,
+            'resolved' => 0,
+        ];
+
+        $now = now();
+
+        foreach ($servers as $server) {
+            if (! $force && ! $server->isDueForCheck($now)) {
+                $summary['skipped']++;
+
+                continue;
+            }
+
+            $wasUnhealthy = in_array($server->status, ['warning', 'penuh'], true);
+            $checked = $this->checkServer($server);
+            $summary['checked']++;
+
+            if ($checked->status === 'aman') {
+                $summary['healthy']++;
+                if ($wasUnhealthy) {
+                    $summary['resolved']++;
+                }
+            } else {
+                $summary['incidents']++;
+            }
+        }
+
+        return $summary;
     }
 
     /**
@@ -63,8 +105,11 @@ class VpsMonitorService
 
                 $vps->update([
                     'status' => 'warning',
+                    'consecutive_failures' => (int) $vps->consecutive_failures + 1,
                     'last_checked_at' => now(),
                 ]);
+
+                $this->recordTelemetry($vps->fresh(), false, $elapsedMs, 'Agent error HTTP '.$response->status());
 
                 return $vps->fresh();
             }
@@ -82,6 +127,7 @@ class VpsMonitorService
                 : ($vps->uptime ?: 'Aktif');
 
             $status = $this->evaluateStatus($cpu, $ram, $disk, (int) $vps->threshold_percent);
+            $isHealthy = $status === 'aman';
 
             $vps->update([
                 'cpu_usage' => $cpu,
@@ -89,12 +135,15 @@ class VpsMonitorService
                 'disk_usage' => $disk,
                 'uptime' => $uptime,
                 'status' => $status,
+                'consecutive_failures' => $isHealthy ? 0 : ((int) $vps->consecutive_failures + 1),
                 'last_checked_at' => now(),
             ]);
 
-            if (in_array($status, ['warning', 'penuh'], true)) {
+            $summaryText = sprintf('CPU %.0f%% • RAM %.0f%% • Disk %.0f%%', $cpu, $ram, $disk);
+            $this->recordTelemetry($vps->fresh(), $isHealthy, $elapsedMs, $summaryText);
+
+            if (! $isHealthy) {
                 $peakLabel = $this->identifyPeakResource($cpu, $ram, $disk);
-                $summary = sprintf('CPU %.0f%% • RAM %.0f%% • Disk %.0f%%', $cpu, $ram, $disk);
 
                 $this->recordVpsIncident(
                     $vps,
@@ -105,8 +154,10 @@ class VpsMonitorService
                         sprintf('CPU Usage: %.1f%% • RAM Usage: %.1f%% • Disk Storage: %.1f%%', $cpu, $ram, $disk),
                         sprintf('Ambang batas: %d%% • Tertinggi: %s', $vps->threshold_percent, $peakLabel),
                     ]),
-                    $peakLabel.' ('.$summary.')'
+                    $peakLabel.' ('.$summaryText.')'
                 );
+            } else {
+                $this->incidentService->resolveTargetIncidents('vps', $vps->id, $vps->name, $summaryText);
             }
 
             return $vps->fresh();
@@ -127,8 +178,12 @@ class VpsMonitorService
             );
 
             $vps->update([
+                'status' => 'warning',
+                'consecutive_failures' => (int) $vps->consecutive_failures + 1,
                 'last_checked_at' => now(),
             ]);
+
+            $this->recordTelemetry($vps->fresh(), false, $elapsedMs, 'Agent monitoring tidak terjangkau');
 
             return $vps->fresh();
         }
@@ -181,24 +236,37 @@ class VpsMonitorService
         int $elapsedMs,
         string $technicalLog,
         string $usageSummary
-    ): ErrorLog {
-        $log = ErrorLog::query()->create([
-            'target_type' => 'vps',
-            'target_id' => $vps->id,
-            'target_name' => $vps->name,
+    ): void {
+        $this->incidentService->recordOrUpdateIncident('vps', $vps->id, $vps->name, [
             'category' => 'vps_resource_full',
             'http_code' => $httpCode,
             'response_time_ms' => $elapsedMs,
             'initial_url' => $vps->agent_endpoint_url,
             'redirect_url' => null,
             'technical_log' => $technicalLog,
-            'wa_sent' => false,
-            'status' => 'unresolved',
-            'occurred_at' => now(),
+        ], $usageSummary);
+    }
+
+    protected function recordTelemetry(VpsServer $vps, bool $isHealthy, int $elapsedMs, string $summary): void
+    {
+        MonitoringLog::query()->create([
+            'target_type' => 'vps',
+            'target_id' => $vps->id,
+            'target_name' => $vps->name,
+            'check_category' => 'vps_metrics',
+            'status' => $vps->status,
+            'is_healthy' => $isHealthy,
+            'response_time_ms' => $elapsedMs,
+            'cpu_usage' => $vps->cpu_usage,
+            'ram_usage' => $vps->ram_usage,
+            'disk_usage' => $vps->disk_usage,
+            'summary' => $summary,
+            'details' => [
+                'ip_address' => $vps->ip_address,
+                'threshold_percent' => $vps->threshold_percent,
+                'uptime' => $vps->uptime,
+            ],
+            'checked_at' => now(),
         ]);
-
-        $this->fonnteService->sendIncidentAlert($log, $usageSummary);
-
-        return $log;
     }
 }

@@ -8,10 +8,12 @@ use App\Http\Resources\ErrorLogResource;
 use App\Http\Resources\WebsiteResource;
 use App\Models\ErrorLog;
 use App\Models\Website;
+use App\Services\IncidentService;
 use App\Services\VpsMonitorService;
 use App\Services\WebsiteMonitorService;
 use App\Support\MonitorFormat;
 use Illuminate\Contracts\View\View;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 
@@ -19,7 +21,8 @@ class WebsiteController extends Controller
 {
     public function __construct(
         protected WebsiteMonitorService $websiteMonitorService,
-        protected VpsMonitorService $vpsMonitorService
+        protected VpsMonitorService $vpsMonitorService,
+        protected IncidentService $incidentService
     ) {}
 
     public function index(Request $request): View
@@ -36,14 +39,14 @@ class WebsiteController extends Controller
         $status = $request->string('status')->toString();
         if ($status === 'normal') {
             $query->where('live_status', 'online')
-                ->where(function ($q): void {
+                ->where(function (Builder $q): void {
                     $q->where('check_category', '!=', 'live_and_system')
                         ->orWhere('login_status', '!=', 'failed');
                 });
         } elseif ($status === 'problem') {
-            $query->where(function ($q): void {
+            $query->where(function (Builder $q): void {
                 $q->whereIn('live_status', ['down', 'redirect'])
-                    ->orWhere(function ($sub): void {
+                    ->orWhere(function (Builder $sub): void {
                         $sub->where('check_category', 'live_and_system')
                             ->where('login_status', 'failed');
                     });
@@ -57,10 +60,10 @@ class WebsiteController extends Controller
         $search = trim($request->string('search')->toString());
         if ($search !== '') {
             $term = '%'.$search.'%';
-            $query->where(function ($q) use ($term): void {
-                $q->where('name', 'like', $term)
-                    ->orWhere('url', 'like', $term)
-                    ->orWhere('tech_stack', 'like', $term);
+            $query->where(function (Builder $q) use ($term): void {
+                $q->whereLike('name', $term, caseSensitive: false)
+                    ->orWhereLike('url', $term, caseSensitive: false)
+                    ->orWhereLike('tech_stack', $term, caseSensitive: false);
             });
         }
 
@@ -73,6 +76,7 @@ class WebsiteController extends Controller
             $logs = ErrorLog::query()
                 ->where('target_type', 'website')
                 ->whereIn('target_id', $websiteIds)
+                ->orderByDesc('last_occurred_at')
                 ->orderByDesc('occurred_at')
                 ->orderByDesc('id')
                 ->get();
@@ -144,13 +148,16 @@ class WebsiteController extends Controller
         Website::query()->create([
             'name' => $validated['name'],
             'url' => $validated['url'],
-            'tech_stack' => $validated['tech_stack'],
+            'tech_stack' => $validated['tech_stack'] ?? null,
             'check_category' => $validated['check_category'],
             'login_endpoint_url' => $isSystemCheck ? ($validated['login_endpoint_url'] ?? null) : null,
             'dummy_email' => $isSystemCheck ? ($validated['dummy_email'] ?? null) : null,
             'dummy_password' => $isSystemCheck ? ($validated['dummy_password'] ?? null) : null,
             'check_interval_minutes' => (int) $validated['check_interval_minutes'],
+            'is_active' => (bool) ($validated['is_active'] ?? true),
+            'expected_keyword' => $validated['expected_keyword'] ?? null,
             'live_status' => 'pending',
+            'content_status' => 'pending',
             'login_status' => $isSystemCheck ? 'pending' : 'na',
         ]);
 
@@ -165,9 +172,11 @@ class WebsiteController extends Controller
         $payload = [
             'name' => $validated['name'],
             'url' => $validated['url'],
-            'tech_stack' => $validated['tech_stack'],
+            'tech_stack' => $validated['tech_stack'] ?? null,
             'check_category' => $validated['check_category'],
             'check_interval_minutes' => (int) $validated['check_interval_minutes'],
+            'is_active' => (bool) ($validated['is_active'] ?? $website->is_active),
+            'expected_keyword' => $validated['expected_keyword'] ?? null,
         ];
 
         if ($isSystemCheck) {
@@ -194,6 +203,7 @@ class WebsiteController extends Controller
     public function destroy(Website $website): RedirectResponse
     {
         $name = $website->name;
+        $this->incidentService->detachDeletedTarget('website', $website->id);
         $website->delete();
 
         return redirect()->route('websites.index')->with('success', 'Target website "'.$name.'" berhasil dihapus.');

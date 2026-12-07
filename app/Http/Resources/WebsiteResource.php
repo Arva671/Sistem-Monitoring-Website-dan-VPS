@@ -7,6 +7,9 @@ use Illuminate\Http\Resources\Json\JsonResource;
 
 class WebsiteResource extends JsonResource
 {
+    /**
+     * @return array<string, mixed>
+     */
     public function toArray(Request $request): array
     {
         return [
@@ -20,11 +23,15 @@ class WebsiteResource extends JsonResource
             'dummy_email' => $this->dummy_email,
             'has_dummy_password' => ! empty($this->dummy_password),
             'check_interval_minutes' => $this->check_interval_minutes,
+            'is_active' => (bool) ($this->is_active ?? true),
+            'expected_keyword' => $this->expected_keyword,
             'http_status' => $this->http_status,
             'live_status' => $this->live_status,
+            'content_status' => $this->content_status ?? 'pending',
             'redirect_target_url' => $this->redirect_target_url,
             'login_status' => $this->login_status,
             'response_time_ms' => $this->response_time_ms,
+            'consecutive_failures' => (int) ($this->consecutive_failures ?? 0),
             'is_problematic' => $this->isProblematic(),
             'last_checked_at' => $this->last_checked_at?->toIso8601String(),
             'created_at' => $this->created_at?->toIso8601String(),

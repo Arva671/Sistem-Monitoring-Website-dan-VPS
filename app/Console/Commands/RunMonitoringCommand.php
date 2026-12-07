@@ -1,0 +1,108 @@
+<?php
+
+namespace App\Console\Commands;
+
+use App\Models\VpsServer;
+use App\Models\Website;
+use App\Services\VpsMonitorService;
+use App\Services\WebsiteMonitorService;
+use Illuminate\Console\Command;
+
+class RunMonitoringCommand extends Command
+{
+    protected $signature = 'monitor:run
+        {--type=all : Jenis target yang diperiksa (all|websites|vps)}
+        {--force : Abaikan interval pengecekan dan periksa semua target aktif}
+        {--website= : ID website spesifik yang ingin diperiksa}
+        {--vps= : ID server VPS spesifik yang ingin diperiksa}';
+
+    protected $description = 'Jalankan pengecekan berkala website, fungsi login, dan resource server VPS beserta alert WhatsApp Fonnte.';
+
+    public function __construct(
+        protected WebsiteMonitorService $websiteMonitorService,
+        protected VpsMonitorService $vpsMonitorService
+    ) {
+        parent::__construct();
+    }
+
+    public function handle(): int
+    {
+        $websiteId = $this->option('website');
+        $vpsId = $this->option('vps');
+        $force = (bool) $this->option('force');
+        $type = strtolower((string) $this->option('type'));
+
+        if ($websiteId !== null) {
+            $website = Website::query()->find((int) $websiteId);
+            if (! $website) {
+                $this->error("Website dengan ID {$websiteId} tidak ditemukan.");
+
+                return self::FAILURE;
+            }
+
+            $checked = $this->websiteMonitorService->checkWebsite($website);
+            $this->info(sprintf(
+                'Website "%s" selesai diperiksa: live=%s, login=%s (%d ms)',
+                $checked->name,
+                $checked->live_status,
+                $checked->login_status,
+                $checked->response_time_ms ?? 0
+            ));
+
+            return self::SUCCESS;
+        }
+
+        if ($vpsId !== null) {
+            $vps = VpsServer::query()->find((int) $vpsId);
+            if (! $vps) {
+                $this->error("Server VPS dengan ID {$vpsId} tidak ditemukan.");
+
+                return self::FAILURE;
+            }
+
+            $checked = $this->vpsMonitorService->checkServer($vps);
+            $this->info(sprintf(
+                'VPS "%s" selesai diperiksa: status=%s (CPU %.1f%%, RAM %.1f%%, Disk %.1f%%)',
+                $checked->name,
+                $checked->status,
+                $checked->cpu_usage,
+                $checked->ram_usage,
+                $checked->disk_usage
+            ));
+
+            return self::SUCCESS;
+        }
+
+        if (! in_array($type, ['all', 'websites', 'vps'], true)) {
+            $this->error('Opsi --type tidak valid. Gunakan: all, websites, atau vps.');
+
+            return self::INVALID;
+        }
+
+        if ($type === 'all' || $type === 'websites') {
+            $webStats = $this->websiteMonitorService->checkDue($force);
+            $this->info(sprintf(
+                'Website: %d dicek (%d normal, %d bermasalah, %d pulih), %d dilewati (belum jatuh tempo).',
+                $webStats['checked'],
+                $webStats['healthy'],
+                $webStats['incidents'],
+                $webStats['resolved'],
+                $webStats['skipped']
+            ));
+        }
+
+        if ($type === 'all' || $type === 'vps') {
+            $vpsStats = $this->vpsMonitorService->checkDue($force);
+            $this->info(sprintf(
+                'Server VPS: %d dicek (%d aman, %d warning/penuh, %d pulih), %d dilewati (belum jatuh tempo).',
+                $vpsStats['checked'],
+                $vpsStats['healthy'],
+                $vpsStats['incidents'],
+                $vpsStats['resolved'],
+                $vpsStats['skipped']
+            ));
+        }
+
+        return self::SUCCESS;
+    }
+}
