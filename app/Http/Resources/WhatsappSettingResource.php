@@ -1,0 +1,35 @@
+<?php
+
+namespace App\Http\Resources;
+
+use Illuminate\Http\Request;
+use Illuminate\Http\Resources\Json\JsonResource;
+
+class WhatsappSettingResource extends JsonResource
+{
+    public function toArray(Request $request): array
+    {
+        $token = (string) ($this->fonnte_token ?? '');
+        $hasToken = $token !== '';
+        $maskedToken = null;
+
+        if ($hasToken) {
+            $tail = mb_strlen($token) >= 4 ? mb_substr($token, -4) : $token;
+            $maskedToken = 'fnt_••••••••••••••••'.$tail;
+        }
+
+        return [
+            'id' => $this->id,
+            'has_token' => $hasToken,
+            'masked_token' => $maskedToken,
+            'target_recipient' => (string) ($this->target_recipient ?? ''),
+            'is_active' => (bool) $this->is_active,
+            'is_connected' => (bool) ($this->is_active && $hasToken && ! empty($this->target_recipient)),
+            'trigger_website_down' => (bool) $this->trigger_website_down,
+            'trigger_redirect' => (bool) $this->trigger_redirect,
+            'trigger_login_failed' => (bool) $this->trigger_login_failed,
+            'trigger_vps_full' => (bool) $this->trigger_vps_full,
+            'updated_at' => $this->updated_at?->toIso8601String(),
+        ];
+    }
+}

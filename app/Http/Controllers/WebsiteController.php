@@ -1,0 +1,227 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Http\Requests\StoreWebsiteRequest;
+use App\Http\Requests\UpdateWebsiteRequest;
+use App\Http\Resources\ErrorLogResource;
+use App\Http\Resources\WebsiteResource;
+use App\Models\ErrorLog;
+use App\Models\Website;
+use App\Services\VpsMonitorService;
+use App\Services\WebsiteMonitorService;
+use App\Support\MonitorFormat;
+use Illuminate\Contracts\View\View;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+
+class WebsiteController extends Controller
+{
+    public function __construct(
+        protected WebsiteMonitorService $websiteMonitorService,
+        protected VpsMonitorService $vpsMonitorService
+    ) {}
+
+    public function index(Request $request): View
+    {
+        $query = Website::query()->orderByDesc('created_at')->orderByDesc('id');
+
+        $category = $request->string('category')->toString();
+        if (in_array($category, ['live_only', 'live_and_system'], true)) {
+            $query->where('check_category', $category);
+        } else {
+            $category = '';
+        }
+
+        $status = $request->string('status')->toString();
+        if ($status === 'normal') {
+            $query->where('live_status', 'online')
+                ->where(function ($q): void {
+                    $q->where('check_category', '!=', 'live_and_system')
+                        ->orWhere('login_status', '!=', 'failed');
+                });
+        } elseif ($status === 'problem') {
+            $query->where(function ($q): void {
+                $q->whereIn('live_status', ['down', 'redirect'])
+                    ->orWhere(function ($sub): void {
+                        $sub->where('check_category', 'live_and_system')
+                            ->where('login_status', 'failed');
+                    });
+            });
+        } elseif ($status === 'pending') {
+            $query->where('live_status', 'pending');
+        } else {
+            $status = '';
+        }
+
+        $search = trim($request->string('search')->toString());
+        if ($search !== '') {
+            $term = '%'.$search.'%';
+            $query->where(function ($q) use ($term): void {
+                $q->where('name', 'like', $term)
+                    ->orWhere('url', 'like', $term)
+                    ->orWhere('tech_stack', 'like', $term);
+            });
+        }
+
+        $websiteModels = $query->get();
+        $websites = WebsiteResource::collection($websiteModels)->resolve();
+        $websiteIds = $websiteModels->pluck('id');
+
+        $latestLogsByWebsite = [];
+        if ($websiteIds->isNotEmpty()) {
+            $logs = ErrorLog::query()
+                ->where('target_type', 'website')
+                ->whereIn('target_id', $websiteIds)
+                ->orderByDesc('occurred_at')
+                ->orderByDesc('id')
+                ->get();
+
+            foreach ($logs as $log) {
+                if (! isset($latestLogsByWebsite[$log->target_id])) {
+                    $latestLogsByWebsite[$log->target_id] = ErrorLogResource::make($log)->resolve();
+                }
+            }
+        }
+
+        $debugPayloads = [];
+        foreach ($websites as $website) {
+            $wid = $website['id'];
+            if (isset($latestLogsByWebsite[$wid])) {
+                $debugPayloads[$wid] = $latestLogsByWebsite[$wid];
+            } else {
+                $isHealthy = $website['live_status'] === 'online' && ! $website['is_problematic'];
+                $debugPayloads[$wid] = [
+                    'id' => null,
+                    'target_type' => 'website',
+                    'target_id' => $wid,
+                    'target_name' => $website['domain'] ?: $website['name'],
+                    'category' => 'website_down',
+                    'category_label' => $isHealthy ? 'Status Normal' : 'Belum Ada Log Insiden',
+                    'category_tone' => $isHealthy ? 'tone-ok' : 'tone-neutral',
+                    'http_code' => $website['http_status'] ? $website['http_status'].' OK' : 'N/A',
+                    'http_is_error' => false,
+                    'formatted_response_time' => $website['response_time_ms'] !== null
+                        ? MonitorFormat::responseTime((int) $website['response_time_ms'])
+                        : 'N/A',
+                    'initial_url' => $website['url'],
+                    'redirect_url' => $website['redirect_target_url'],
+                    'wa_sent' => false,
+                    'status' => 'resolved',
+                    'formatted_occurred_drawer' => $website['last_checked_at']
+                        ? MonitorFormat::drawerTimestamp($website['last_checked_at'])
+                        : 'Belum pernah dicek',
+                    'technical_log_lines' => [
+                        'Target URL: '.$website['url'],
+                        'Kategori Cek: '.($website['check_category'] === 'live_and_system' ? 'Live + Fungsi Sistem' : 'Live Saja'),
+                        $website['last_checked_at']
+                            ? sprintf('Status Terakhir: HTTP %s (%d ms) — Tidak ditemukan insiden.', $website['http_status'] ?: 200, $website['response_time_ms'] ?? 0)
+                            : 'Target belum pernah diperiksa. Klik "Cek Ulang Target" untuk memulai.',
+                    ],
+                ];
+            }
+        }
+
+        $filters = [
+            'search' => $search,
+            'category' => $category,
+            'status' => $status,
+        ];
+
+        $meta = [
+            'total' => Website::query()->count(),
+            'filtered' => count($websites),
+        ];
+
+        return view('websites.index', compact('websites', 'debugPayloads', 'filters', 'meta'));
+    }
+
+    public function store(StoreWebsiteRequest $request): RedirectResponse
+    {
+        $validated = $request->validated();
+        $isSystemCheck = $validated['check_category'] === 'live_and_system';
+
+        Website::query()->create([
+            'name' => $validated['name'],
+            'url' => $validated['url'],
+            'tech_stack' => $validated['tech_stack'],
+            'check_category' => $validated['check_category'],
+            'login_endpoint_url' => $isSystemCheck ? ($validated['login_endpoint_url'] ?? null) : null,
+            'dummy_email' => $isSystemCheck ? ($validated['dummy_email'] ?? null) : null,
+            'dummy_password' => $isSystemCheck ? ($validated['dummy_password'] ?? null) : null,
+            'check_interval_minutes' => (int) $validated['check_interval_minutes'],
+            'live_status' => 'pending',
+            'login_status' => $isSystemCheck ? 'pending' : 'na',
+        ]);
+
+        return redirect()->route('websites.index')->with('success', 'Target website berhasil ditambahkan.');
+    }
+
+    public function update(UpdateWebsiteRequest $request, Website $website): RedirectResponse
+    {
+        $validated = $request->validated();
+        $isSystemCheck = $validated['check_category'] === 'live_and_system';
+
+        $payload = [
+            'name' => $validated['name'],
+            'url' => $validated['url'],
+            'tech_stack' => $validated['tech_stack'],
+            'check_category' => $validated['check_category'],
+            'check_interval_minutes' => (int) $validated['check_interval_minutes'],
+        ];
+
+        if ($isSystemCheck) {
+            $payload['login_endpoint_url'] = $validated['login_endpoint_url'] ?? null;
+            $payload['dummy_email'] = $validated['dummy_email'] ?? null;
+            if (! empty($validated['dummy_password'])) {
+                $payload['dummy_password'] = $validated['dummy_password'];
+            }
+            if ($website->login_status === 'na') {
+                $payload['login_status'] = 'pending';
+            }
+        } else {
+            $payload['login_endpoint_url'] = null;
+            $payload['dummy_email'] = null;
+            $payload['dummy_password'] = null;
+            $payload['login_status'] = 'na';
+        }
+
+        $website->update($payload);
+
+        return redirect()->route('websites.index')->with('success', 'Konfigurasi target website berhasil diperbarui.');
+    }
+
+    public function destroy(Website $website): RedirectResponse
+    {
+        $name = $website->name;
+        $website->delete();
+
+        return redirect()->route('websites.index')->with('success', 'Target website "'.$name.'" berhasil dihapus.');
+    }
+
+    public function check(Website $website): RedirectResponse
+    {
+        $checked = $this->websiteMonitorService->checkWebsite($website);
+
+        return back()->with('success', 'Pengecekan website "'.$checked->name.'" selesai.');
+    }
+
+    public function checkAll(Request $request): RedirectResponse
+    {
+        $checkedWebsites = $this->websiteMonitorService->checkAll();
+
+        $vpsCheckedCount = 0;
+        if ($request->boolean('include_vps')) {
+            $vpsCheckedCount = $this->vpsMonitorService->checkAll()->count();
+        }
+
+        return back()->with(
+            'success',
+            sprintf(
+                'Pengecekan massal selesai (%d website%s diperiksa).',
+                $checkedWebsites->count(),
+                $request->boolean('include_vps') ? ' dan '.$vpsCheckedCount.' server VPS' : ''
+            )
+        );
+    }
+}

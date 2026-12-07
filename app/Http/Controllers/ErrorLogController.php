@@ -1,0 +1,148 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Http\Resources\ErrorLogResource;
+use App\Models\ErrorLog;
+use Illuminate\Contracts\View\View;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Symfony\Component\HttpFoundation\StreamedResponse;
+
+class ErrorLogController extends Controller
+{
+    public function index(Request $request): View
+    {
+        $logModels = $this->buildFilteredQuery($request)->get();
+        $logs = ErrorLogResource::collection($logModels)->resolve();
+
+        $category = $request->string('category')->toString();
+        $status = $request->string('status')->toString();
+        $search = trim($request->string('search')->toString());
+
+        $filters = [
+            'category' => $category !== 'all' ? $category : '',
+            'status' => in_array($status, ['unresolved', 'resolved'], true) ? $status : '',
+            'search' => $search,
+        ];
+
+        $meta = [
+            'total' => ErrorLog::query()->count(),
+            'filtered' => count($logs),
+            'unresolved' => ErrorLog::query()->where('status', 'unresolved')->count(),
+        ];
+
+        $initialSelectedLog = null;
+        if ($request->filled('inspect')) {
+            $inspectId = (int) $request->input('inspect');
+            foreach ($logs as $logItem) {
+                if ((int) $logItem['id'] === $inspectId) {
+                    $initialSelectedLog = $logItem;
+                    break;
+                }
+            }
+            if ($initialSelectedLog === null) {
+                $found = ErrorLog::query()->find($inspectId);
+                if ($found) {
+                    $initialSelectedLog = ErrorLogResource::make($found)->resolve();
+                }
+            }
+        }
+
+        return view('logs.index', compact('logs', 'filters', 'meta', 'initialSelectedLog'));
+    }
+
+    public function resolve(ErrorLog $errorLog): RedirectResponse
+    {
+        $errorLog->update(['status' => 'resolved']);
+
+        return back()->with('success', 'Insiden pada "'.$errorLog->target_name.'" telah ditandai selesai.');
+    }
+
+    public function export(Request $request): StreamedResponse
+    {
+        $logs = $this->buildFilteredQuery($request)->get();
+        $filename = 'ardata-monitor-logs-'.now()->timezone('Asia/Jakarta')->format('Ymd-Hi').'.csv';
+
+        $categoryLabels = [
+            'website_down' => 'Website Down',
+            'redirect_detected' => 'Redirect ke URL Asing',
+            'login_failed' => 'Login/Backend Gagal',
+            'vps_resource_full' => 'Resource VPS Penuh',
+        ];
+
+        return response()->streamDownload(function () use ($logs, $categoryLabels): void {
+            $handle = fopen('php://output', 'w');
+            if ($handle === false) {
+                return;
+            }
+
+            fwrite($handle, "\xEF\xBB\xBF");
+
+            fputcsv($handle, [
+                'ID',
+                'Waktu Kejadian (WIB)',
+                'Tipe Target',
+                'Nama Target',
+                'Kategori Masalah',
+                'Kode HTTP',
+                'Response Time (ms)',
+                'URL Awal',
+                'URL Redirect',
+                'Alert WA',
+                'Status Penanganan',
+                'Log Teknis',
+            ]);
+
+            foreach ($logs as $log) {
+                fputcsv($handle, [
+                    $log->id,
+                    $log->occurred_at?->copy()->timezone('Asia/Jakarta')->format('Y-m-d H:i:s'),
+                    strtoupper((string) $log->target_type),
+                    $log->target_name,
+                    $categoryLabels[$log->category] ?? $log->category,
+                    $log->http_code ?? 'N/A',
+                    $log->response_time_ms ?? 'N/A',
+                    $log->initial_url ?? '',
+                    $log->redirect_url ?? '',
+                    $log->wa_sent ? 'Terkirim' : 'Belum Terkirim',
+                    $log->status === 'resolved' ? 'Selesai' : 'Belum Selesai',
+                    preg_replace('/\r\n|\r|\n/', ' | ', (string) ($log->technical_log ?? '')),
+                ]);
+            }
+
+            fclose($handle);
+        }, $filename, [
+            'Content-Type' => 'text/csv; charset=UTF-8',
+        ]);
+    }
+
+    protected function buildFilteredQuery(Request $request): Builder
+    {
+        $query = ErrorLog::query()
+            ->orderByDesc('occurred_at')
+            ->orderByDesc('id');
+
+        if ($request->filled('category') && $request->string('category')->toString() !== 'all') {
+            $query->where('category', $request->string('category')->toString());
+        }
+
+        if ($request->filled('status') && in_array($request->string('status')->toString(), ['unresolved', 'resolved'], true)) {
+            $query->where('status', $request->string('status')->toString());
+        }
+
+        if ($request->filled('search')) {
+            $term = '%'.trim($request->string('search')->toString()).'%';
+            $query->where(function (Builder $q) use ($term): void {
+                $q->where('target_name', 'like', $term)
+                    ->orWhere('http_code', 'like', $term)
+                    ->orWhere('initial_url', 'like', $term)
+                    ->orWhere('redirect_url', 'like', $term)
+                    ->orWhere('technical_log', 'like', $term);
+            });
+        }
+
+        return $query;
+    }
+}

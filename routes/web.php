@@ -1,0 +1,36 @@
+<?php
+
+use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\ErrorLogController;
+use App\Http\Controllers\VpsController;
+use App\Http\Controllers\WebsiteController;
+use App\Http\Controllers\WhatsappSettingController;
+use Illuminate\Support\Facades\Route;
+
+// Dashboard Overview
+Route::get('/', [DashboardController::class, 'index'])->name('dashboard');
+
+// Manajemen Website
+Route::get('/websites', [WebsiteController::class, 'index'])->name('websites.index');
+Route::post('/websites', [WebsiteController::class, 'store'])->name('websites.store');
+Route::post('/websites/check-all', [WebsiteController::class, 'checkAll'])->name('websites.check-all');
+Route::put('/websites/{website}', [WebsiteController::class, 'update'])->whereNumber('website')->name('websites.update');
+Route::delete('/websites/{website}', [WebsiteController::class, 'destroy'])->whereNumber('website')->name('websites.destroy');
+Route::post('/websites/{website}/check', [WebsiteController::class, 'check'])->whereNumber('website')->name('websites.check');
+
+// Server VPS
+Route::get('/vps', [VpsController::class, 'index'])->name('vps.index');
+Route::post('/vps', [VpsController::class, 'store'])->name('vps.store');
+Route::put('/vps/{vpsServer}', [VpsController::class, 'update'])->whereNumber('vpsServer')->name('vps.update');
+Route::delete('/vps/{vpsServer}', [VpsController::class, 'destroy'])->whereNumber('vpsServer')->name('vps.destroy');
+Route::post('/vps/{vpsServer}/check', [VpsController::class, 'check'])->whereNumber('vpsServer')->name('vps.check');
+
+// Log Error & Debug
+Route::get('/logs/export', [ErrorLogController::class, 'export'])->name('logs.export');
+Route::get('/logs', [ErrorLogController::class, 'index'])->name('logs.index');
+Route::patch('/logs/{errorLog}/resolve', [ErrorLogController::class, 'resolve'])->whereNumber('errorLog')->name('logs.resolve');
+
+// Integrasi WhatsApp (Fonnte)
+Route::get('/whatsapp', [WhatsappSettingController::class, 'index'])->name('whatsapp.index');
+Route::put('/whatsapp', [WhatsappSettingController::class, 'update'])->name('whatsapp.update');
+Route::post('/whatsapp/test', [WhatsappSettingController::class, 'test'])->name('whatsapp.test');

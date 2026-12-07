@@ -1,0 +1,81 @@
+<?php
+
+namespace App\Http\Resources;
+
+use App\Support\MonitorFormat;
+use Illuminate\Http\Request;
+use Illuminate\Http\Resources\Json\JsonResource;
+
+class ErrorLogResource extends JsonResource
+{
+    public function toArray(Request $request): array
+    {
+        $rawLog = (string) ($this->technical_log ?? '');
+        $lines = array_values(array_filter(
+            array_map('trim', preg_split('/\r\n|\r|\n/', $rawLog) ?: []),
+            fn (string $line) => $line !== ''
+        ));
+
+        if (count($lines) === 0) {
+            $lines = ['Tidak ada rincian log teknis yang tersimpan.'];
+        }
+
+        $catMeta = MonitorFormat::categoryMeta((string) $this->category, 'log');
+
+        return [
+            'id' => $this->id,
+            'target_type' => $this->target_type,
+            'target_id' => $this->target_id,
+            'target_name' => $this->target_name,
+            'category' => $this->category,
+            'category_label' => $catMeta['label'],
+            'category_tone' => $catMeta['tone'],
+            'is_warn' => $catMeta['isWarn'],
+            'http_code' => $this->http_code ?: 'N/A',
+            'http_is_error' => ! empty($this->http_code) && ! str_starts_with((string) $this->http_code, '2') && $this->http_code !== 'N/A',
+            'response_time_ms' => $this->response_time_ms,
+            'formatted_response_time' => $this->response_time_ms !== null
+                ? MonitorFormat::responseTime((int) $this->response_time_ms)
+                : 'N/A',
+            'initial_url' => $this->initial_url,
+            'redirect_url' => $this->redirect_url,
+            'technical_log' => $this->technical_log,
+            'technical_log_lines' => $lines,
+            'detail_summary' => $this->buildDetailSummary($lines),
+            'wa_sent' => (bool) $this->wa_sent,
+            'status' => $this->status,
+            'occurred_at' => $this->occurred_at?->toIso8601String(),
+            'formatted_occurred_table' => MonitorFormat::logTimestamp($this->occurred_at),
+            'formatted_occurred_drawer' => MonitorFormat::drawerTimestamp($this->occurred_at),
+            'formatted_time_wib' => MonitorFormat::timeWib($this->occurred_at, true),
+            'created_at' => $this->created_at?->toIso8601String(),
+            'updated_at' => $this->updated_at?->toIso8601String(),
+        ];
+    }
+
+    /**
+     * @param  array<int, string>  $lines
+     */
+    protected function buildDetailSummary(array $lines): string
+    {
+        return match ($this->category) {
+            'redirect_detected' => sprintf(
+                'HTTP %s -> %s',
+                preg_replace('/^(\d+).*/', '$1', (string) ($this->http_code ?: '302')),
+                $this->redirect_url ?: '-'
+            ),
+            'login_failed' => sprintf(
+                'POST %s — %s',
+                parse_url((string) $this->initial_url, PHP_URL_PATH) ?: '/login',
+                $this->http_code ?: 'Autentikasi Gagal'
+            ),
+            'vps_resource_full' => $lines[1] ?? $lines[0] ?? 'Penggunaan sumber daya melewati ambang batas',
+            'website_down' => sprintf(
+                'GET %s — %s',
+                parse_url((string) $this->initial_url, PHP_URL_PATH) ?: '/',
+                $this->http_code ?: 'Tidak dapat diakses'
+            ),
+            default => $lines[0] ?? 'Insiden tercatat pada pemantauan sistem',
+        };
+    }
+}
