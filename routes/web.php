@@ -28,6 +28,7 @@ Route::post('/vps/{vpsServer}/check', [VpsController::class, 'check'])->whereNum
 // Log Error & Debug
 Route::get('/logs/export', [ErrorLogController::class, 'export'])->name('logs.export');
 Route::get('/logs', [ErrorLogController::class, 'index'])->name('logs.index');
+Route::post('/logs/{errorLog}/analyze', [ErrorLogController::class, 'analyze'])->whereNumber('errorLog')->name('logs.analyze');
 Route::patch('/logs/{errorLog}/resolve', [ErrorLogController::class, 'resolve'])->whereNumber('errorLog')->name('logs.resolve');
 
 // Integrasi WhatsApp (Fonnte)

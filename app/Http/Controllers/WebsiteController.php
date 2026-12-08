@@ -110,6 +110,9 @@ class WebsiteController extends Controller
                         : 'N/A',
                     'initial_url' => $website['url'],
                     'redirect_url' => $website['redirect_target_url'],
+                    'ai_summary' => null,
+                    'ai_analyzed_at' => null,
+                    'formatted_ai_analyzed_at' => null,
                     'wa_sent' => false,
                     'status' => 'resolved',
                     'formatted_occurred_drawer' => $website['last_checked_at']

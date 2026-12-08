@@ -78,6 +78,49 @@
             <code class="tone-danger" x-text="{{ $logVar }}?.redirect_url || '-'"></code>
         </section>
 
+        <section class="ai-diagnosis" x-show="{{ $logVar }}?.id" x-cloak>
+            <div class="ai-diagnosis-header">
+                <div class="ai-diagnosis-title">
+                    <svg aria-hidden="true" class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M12 3l1.9 4.5L18.5 9.4l-4.6 1.9L12 15.8l-1.9-4.5L5.5 9.4l4.6-1.9Z"></path>
+                        <path d="M5 17l.8 1.8L7.6 19.6 5.8 20.4 5 22.2l-.8-1.8-1.8-.8 1.8-.8Z"></path>
+                        <path d="M19 3l.7 1.4L21 5l-1.3.6L19 7l-.7-1.4L17 5l1.3-.6Z"></path>
+                    </svg>
+                    <div>
+                        <h4>Diagnosa AI Otomatis</h4>
+                        <span
+                            class="mono"
+                            x-show="{{ $logVar }}?.formatted_ai_analyzed_at"
+                            x-text="'Dianalisa ' + ({{ $logVar }}?.formatted_ai_analyzed_at || '')"
+                        ></span>
+                    </div>
+                </div>
+
+                <button
+                    type="button"
+                    class="ai-action-button"
+                    :disabled="isAnalyzing"
+                    :aria-busy="isAnalyzing ? 'true' : 'false'"
+                    @click="analyzeAiLog()"
+                >
+                    <svg aria-hidden="true" class="icon" :class="isAnalyzing ? 'spin-icon' : ''" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M19.5 10A7.7 7.7 0 0 0 6 6.5L4 9m0 0V4m0 5h5m-4.5 5A7.7 7.7 0 0 0 18 17.5l2-2.5m0 0v5m0-5h-5"></path>
+                    </svg>
+                    <span
+                        x-text="isAnalyzing ? 'Menganalisa...' : ({{ $logVar }}?.ai_summary ? 'Analisa Ulang' : 'Analisa AI')"
+                    >Analisa AI</span>
+                </button>
+            </div>
+
+            <div class="ai-diagnosis-body" x-show="{{ $logVar }}?.ai_summary">
+                <p x-text="{{ $logVar }}?.ai_summary || ''"></p>
+            </div>
+
+            <p class="ai-diagnosis-empty" x-show="!{{ $logVar }}?.ai_summary">
+                Belum ada hasil analisa AI untuk insiden ini. Klik <strong>Analisa AI</strong> untuk mendapatkan perkiraan penyebab dan langkah perbaikan cepat.
+            </p>
+        </section>
+
         <section class="terminal">
             <h4>
                 <svg aria-hidden="true" class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">

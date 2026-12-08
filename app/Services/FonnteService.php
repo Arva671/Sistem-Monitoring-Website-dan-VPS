@@ -80,6 +80,16 @@ class FonnteService
         }
 
         $lines[] = 'Waktu Kejadian: '.$occurredWib;
+
+        if (is_string($log->ai_summary) && trim($log->ai_summary) !== '') {
+            $aiSnippet = (new AiDiagnosisService)->formatForWhatsapp($log->ai_summary);
+            if ($aiSnippet !== null) {
+                $lines[] = '';
+                $lines[] = 'Analisa AI:';
+                $lines[] = $aiSnippet;
+            }
+        }
+
         $lines[] = '';
         $lines[] = 'Mohon segera periksa menu Log Error & Debug di Ardata Monitor untuk penanganan lebih lanjut.';
 
@@ -150,11 +160,8 @@ class FonnteService
     ): array {
         $setting = WhatsappSetting::current();
 
-        if (! $setting->is_active) {
-            return ['sent' => false, 'reason' => 'Notifikasi otomatis WhatsApp sedang nonaktif.'];
-        }
-
-        if (empty($setting->fonnte_token) || empty($setting->target_recipient)) {
+        $token = $setting->safeFonnteToken();
+        if ($token === '' || empty($setting->target_recipient)) {
             return ['sent' => false, 'reason' => 'Token Fonnte atau tujuan penerima belum dikonfigurasi.'];
         }
 
@@ -179,7 +186,7 @@ class FonnteService
 
         $message = $this->buildIncidentMessage($log, $extraUsageSummary);
         $dispatch = $this->dispatchToFonnte(
-            $setting->fonnte_token,
+            $token,
             $setting->target_recipient,
             $message,
             [
@@ -213,17 +220,18 @@ class FonnteService
     ): array {
         $setting = WhatsappSetting::current();
 
-        if (! $setting->is_active || ! ($setting->notify_on_recovery ?? true)) {
+        if (! ($setting->notify_on_recovery ?? true)) {
             return ['sent' => false, 'reason' => 'Notifikasi pemulihan nonaktif.'];
         }
 
-        if (empty($setting->fonnte_token) || empty($setting->target_recipient)) {
+        $token = $setting->safeFonnteToken();
+        if ($token === '' || empty($setting->target_recipient)) {
             return ['sent' => false, 'reason' => 'Token Fonnte atau tujuan penerima belum dikonfigurasi.'];
         }
 
         $message = $this->buildRecoveryMessage($targetType, $targetName, $summary);
         $dispatch = $this->dispatchToFonnte(
-            $setting->fonnte_token,
+            $token,
             $setting->target_recipient,
             $message,
             [
@@ -249,7 +257,7 @@ class FonnteService
     public function sendTestMessage(?string $overrideToken = null, ?string $overrideRecipient = null): array
     {
         $setting = WhatsappSetting::current();
-        $token = $overrideToken ?: $setting->fonnte_token;
+        $token = $overrideToken ?: $setting->safeFonnteToken();
         $recipient = $overrideRecipient ?: $setting->target_recipient;
 
         if (empty($token) || empty($recipient)) {

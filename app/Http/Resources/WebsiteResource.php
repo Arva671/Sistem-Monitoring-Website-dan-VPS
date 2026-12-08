@@ -21,7 +21,7 @@ class WebsiteResource extends JsonResource
             'check_category' => $this->check_category,
             'login_endpoint_url' => $this->login_endpoint_url,
             'dummy_email' => $this->dummy_email,
-            'has_dummy_password' => ! empty($this->dummy_password),
+            'has_dummy_password' => $this->resource->safeDummyPassword() !== '',
             'check_interval_minutes' => $this->check_interval_minutes,
             'is_active' => (bool) ($this->is_active ?? true),
             'expected_keyword' => $this->expected_keyword,

@@ -491,7 +491,7 @@ class WebsiteMonitorService
             $payload = [
                 'email' => (string) $website->dummy_email,
                 'username' => (string) $website->dummy_email,
-                'password' => (string) $website->dummy_password,
+                'password' => $website->safeDummyPassword(),
             ];
 
             $response = Http::timeout(12)

@@ -18,6 +18,8 @@ class ErrorLog extends Model
         'initial_url',
         'redirect_url',
         'technical_log',
+        'ai_summary',
+        'ai_analyzed_at',
         'wa_sent',
         'status',
         'occurrence_count',
@@ -40,6 +42,7 @@ class ErrorLog extends Model
             'occurred_at' => 'datetime',
             'last_occurred_at' => 'datetime',
             'resolved_at' => 'datetime',
+            'ai_analyzed_at' => 'datetime',
         ];
     }
 

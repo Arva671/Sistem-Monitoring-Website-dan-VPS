@@ -14,7 +14,7 @@ class UpdateWhatsappSettingRequest extends FormRequest
     protected function prepareForValidation(): void
     {
         $merged = [
-            'is_active' => $this->boolean('is_active'),
+            'is_active' => true,
             'trigger_website_down' => $this->boolean('trigger_website_down'),
             'trigger_redirect' => $this->boolean('trigger_redirect'),
             'trigger_login_failed' => $this->boolean('trigger_login_failed'),

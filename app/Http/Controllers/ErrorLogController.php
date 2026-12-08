@@ -4,8 +4,10 @@ namespace App\Http\Controllers;
 
 use App\Http\Resources\ErrorLogResource;
 use App\Models\ErrorLog;
+use App\Services\AiDiagnosisService;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -62,6 +64,29 @@ class ErrorLogController extends Controller
         ]);
 
         return back()->with('success', 'Insiden pada "'.$errorLog->target_name.'" telah ditandai selesai.');
+    }
+
+    public function analyze(
+        Request $request,
+        ErrorLog $errorLog,
+        AiDiagnosisService $aiDiagnosisService
+    ): JsonResponse|RedirectResponse {
+        $forceRefresh = $request->boolean('force')
+            || (is_string($errorLog->ai_summary) && trim($errorLog->ai_summary) !== '');
+
+        $result = $aiDiagnosisService->analyzeIncident($errorLog, $forceRefresh);
+        $freshResource = ErrorLogResource::make($errorLog->fresh())->resolve();
+
+        if ($request->expectsJson()) {
+            return response()->json([
+                'success' => $result['success'],
+                'cached' => $result['cached'],
+                'message' => $result['message'],
+                'log' => $freshResource,
+            ], $result['success'] ? 200 : 422);
+        }
+
+        return back()->with($result['success'] ? 'success' : 'error', $result['message']);
     }
 
     public function export(Request $request): StreamedResponse

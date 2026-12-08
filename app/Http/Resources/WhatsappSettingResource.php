@@ -12,7 +12,7 @@ class WhatsappSettingResource extends JsonResource
      */
     public function toArray(Request $request): array
     {
-        $token = (string) ($this->fonnte_token ?? '');
+        $token = $this->resource->safeFonnteToken();
         $hasToken = $token !== '';
         $maskedToken = null;
 
@@ -24,10 +24,11 @@ class WhatsappSettingResource extends JsonResource
         return [
             'id' => $this->id,
             'has_token' => $hasToken,
+            'has_unreadable_token' => $this->resource->hasUnreadableToken(),
             'masked_token' => $maskedToken,
             'target_recipient' => (string) ($this->target_recipient ?? ''),
-            'is_active' => (bool) $this->is_active,
-            'is_connected' => (bool) ($this->is_active && $hasToken && ! empty($this->target_recipient)),
+            'is_active' => true,
+            'is_connected' => (bool) ($hasToken && ! empty($this->target_recipient)),
             'trigger_website_down' => (bool) $this->trigger_website_down,
             'trigger_redirect' => (bool) $this->trigger_redirect,
             'trigger_login_failed' => (bool) $this->trigger_login_failed,

@@ -3,19 +3,11 @@
 @section('title', 'Integrasi WhatsApp')
 
 @php
-    use App\Support\MonitorFormat;
-
-    $todayChip = MonitorFormat::dateChip();
-    $todayFull = MonitorFormat::fullDateId();
-
     $gatewayBadge = $settings['is_connected']
-        ? ['tone' => 'tone-ok', 'text' => 'Gateway Fonnte: Terhubung']
-        : (($settings['has_token'] && ! empty($settings['target_recipient']))
-            ? ['tone' => 'tone-warn', 'text' => 'Gateway Fonnte: Nonaktif']
-            : ['tone' => 'tone-neutral', 'text' => 'Gateway Fonnte: Belum Dikonfigurasi']);
+        ? ['tone' => 'tone-ok', 'text' => 'Gateway Fonnte: Aktif & Otomatis']
+        : ['tone' => 'tone-neutral', 'text' => 'Gateway Fonnte: Belum Dikonfigurasi'];
 
     $alpineConfig = [
-        'isActive' => (bool) old('is_active', $settings['is_active']),
         'targetRecipient' => old('target_recipient', $settings['target_recipient'] ?? ''),
         'maskedToken' => $settings['masked_token'] ?? '',
     ];
@@ -55,7 +47,7 @@
                     </span>
                     <div>
                         <h2>Konfigurasi API Gateway Fonnte</h2>
-                        <p>Kelola koneksi, tujuan, dan pemicu notifikasi.</p>
+                        <p>Notifikasi WhatsApp dikirim otomatis saat Token Fonnte dan tujuan diisi.</p>
                     </div>
                 </header>
 
@@ -63,24 +55,6 @@
                     @if($errors->any())
                         <div class="form-error">{{ $errors->first() }}</div>
                     @endif
-
-                    <div class="toggle-banner">
-                        <div>
-                            <strong>Aktifkan Notifikasi Otomatis WhatsApp</strong>
-                            <p>Kirim pesan peringatan instan saat website atau VPS bermasalah</p>
-                        </div>
-                        <input type="hidden" name="is_active" :value="isActive ? 1 : 0" />
-                        <button
-                            type="button"
-                            role="switch"
-                            :aria-checked="isActive ? 'true' : 'false'"
-                            aria-label="Aktifkan Notifikasi Otomatis WhatsApp"
-                            class="toggle"
-                            @click="isActive = !isActive"
-                        >
-                            <span></span>
-                        </button>
-                    </div>
 
                     <div class="field">
                         <label for="api-token">API Token Fonnte</label>
@@ -91,7 +65,7 @@
                                 class="mono"
                                 :type="showToken ? 'text' : 'password'"
                                 autocomplete="off"
-                                placeholder="{{ $settings['masked_token'] ? $settings['masked_token'] . ' (Tersimpan)' : 'fnt_live_••••••••••••••••89a2' }}"
+                                placeholder="{{ $settings['masked_token'] ? $settings['masked_token'] . ' (Tersimpan)' : 'Masukkan API Token Fonnte' }}"
                                 x-model="tokenInput"
                             />
                             <button
@@ -125,7 +99,15 @@
                         </div>
                         @if($settings['has_token'])
                             <small x-show="tokenInput === ''">
-                                Token Fonnte terenkripsi telah tersimpan. Kosongkan kolom ini jika tidak ingin mengganti token.
+                                Token Fonnte terenkripsi telah tersimpan di database. Kosongkan kolom ini jika tidak ingin mengganti token.
+                            </small>
+                        @elseif(! empty($settings['has_unreadable_token']))
+                            <small x-show="tokenInput === ''">
+                                Token tersimpan dibuat dengan APP_KEY berbeda. Masukkan ulang API Token Fonnte melalui kolom ini lalu klik Simpan Pengaturan.
+                            </small>
+                        @else
+                            <small x-show="tokenInput === ''">
+                                Masukkan API Token dari dashboard Fonnte melalui kolom ini lalu klik Simpan Pengaturan.
                             </small>
                         @endif
                     </div>
@@ -241,53 +223,12 @@
                         <x-whatsapp-icon :size="20" />
                     </span>
                     <div>
-                        <h2>Pratinjau Pesan Alert WhatsApp</h2>
-                        <p>Lihat tampilan pesan untuk setiap jenis insiden.</p>
+                        <h2>Riwayat Chat Terakhir Bot</h2>
+                        <p>Pesan terakhir yang dikirim oleh bot Ardata Monitor via Fonnte.</p>
                     </div>
                 </header>
 
                 <div class="preview-body">
-                    <div class="scenario-selector">
-                        <div class="segmented" role="tablist" aria-label="Skenario pesan alert">
-                            <button
-                                type="button"
-                                role="tab"
-                                :aria-selected="activeScenario === 'redirect' ? 'true' : 'false'"
-                                :class="activeScenario === 'redirect' ? 'is-active' : ''"
-                                @click="activeScenario = 'redirect'"
-                            >
-                                <span>Redirect Asing</span>
-                            </button>
-                            <button
-                                type="button"
-                                role="tab"
-                                :aria-selected="activeScenario === 'down' ? 'true' : 'false'"
-                                :class="activeScenario === 'down' ? 'is-active' : ''"
-                                @click="activeScenario = 'down'"
-                            >
-                                <span>Website Down</span>
-                            </button>
-                            <button
-                                type="button"
-                                role="tab"
-                                :aria-selected="activeScenario === 'login' ? 'true' : 'false'"
-                                :class="activeScenario === 'login' ? 'is-active' : ''"
-                                @click="activeScenario = 'login'"
-                            >
-                                <span>Login Gagal</span>
-                            </button>
-                            <button
-                                type="button"
-                                role="tab"
-                                :aria-selected="activeScenario === 'vps' ? 'true' : 'false'"
-                                :class="activeScenario === 'vps' ? 'is-active' : ''"
-                                @click="activeScenario = 'vps'"
-                            >
-                                <span>VPS Penuh</span>
-                            </button>
-                        </div>
-                    </div>
-
                     <div class="chat">
                         <header class="chat-header">
                             <span class="chat-avatar">
@@ -302,58 +243,50 @@
                             </div>
                         </header>
 
-                        <div class="chat-thread">
-                            <div class="chat-date">{{ $todayFull }}</div>
+                        <div class="chat-thread chat-thread-history">
+                            @forelse($recentChats as $index => $chat)
+                                @php
+                                    $prevDate = $index > 0 ? $recentChats[$index - 1]['sent_date_full'] : null;
+                                @endphp
+                                @if($chat['sent_date_full'] !== $prevDate)
+                                    <div class="chat-date">{{ $chat['sent_date_full'] }}</div>
+                                @endif
 
-                            <div class="chat-bubble">
-                                <div>
-                                    <strong>[PERINGATAN SISTEM — PT ARDATA MEDIA]</strong>
-                                </div>
-
-                                <div>
-                                    <div>
-                                        <strong>Status:</strong>
-                                        <span x-text="currentScenario.status">Terdeteksi Redirect ke URL Asing</span>
-                                    </div>
-                                    <div>
-                                        <strong>Target:</strong>
-                                        <span
-                                            :class="currentScenario.isTargetUrl ? 'chat-url' : 'mono'"
-                                            x-text="currentScenario.target"
-                                        >https://ardatamedia.co.id</span>
+                                <div class="chat-bubble {{ $chat['is_success'] ? '' : 'chat-bubble-failed' }}">
+                                    <div class="chat-bubble-meta">
+                                        <span class="badge {{ $chat['type_tone'] }}">{{ $chat['type_label'] }}</span>
+                                        <span class="mono">→ {{ $chat['recipient'] }}</span>
                                     </div>
 
-                                    <template x-for="detail in currentScenario.details" :key="detail.label">
-                                        <div>
-                                            <strong x-text="detail.label + ':'"></strong>
-                                            <span
-                                                :class="detail.isUrl ? 'chat-url' : (detail.mono ? 'mono' : '')"
-                                                x-text="detail.value"
-                                            ></span>
-                                        </div>
-                                    </template>
+                                    <div class="chat-bubble-message">{{ $chat['message'] }}</div>
 
-                                    <div>
-                                        <strong>Waktu Kejadian:</strong>
-                                        <span class="mono">
-                                            {{ $todayChip }}, <span x-text="currentScenario.time">14:25</span> WIB
-                                        </span>
+                                    @if(! $chat['is_success'] && $chat['error_message'])
+                                        <div class="chat-bubble-error">{{ $chat['error_message'] }}</div>
+                                    @endif
+
+                                    <div class="chat-time mono" title="{{ $chat['sent_full_wib'] }}">
+                                        <span>{{ $chat['sent_short_time'] }} WIB</span>
+                                        @if($chat['is_success'])
+                                            <svg aria-hidden="true" class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                                                <path d="m2.5 12.5 4 4L15 8"></path>
+                                                <path d="m9.5 13.5 3 3L21 8"></path>
+                                            </svg>
+                                        @else
+                                            <svg aria-hidden="true" class="icon chat-fail-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                                                <circle cx="12" cy="12" r="8.5"></circle>
+                                                <path d="M12 8v4.5m0 3.2h.01"></path>
+                                            </svg>
+                                        @endif
                                     </div>
                                 </div>
-
-                                <div>
-                                    Mohon segera periksa menu Log Error &amp; Debug di Ardata Monitor
-                                    untuk penanganan lebih lanjut.
+                            @empty
+                                <div class="chat-empty">
+                                    <strong>Belum ada riwayat chat bot WhatsApp</strong>
+                                    <p>
+                                        Isi API Token Fonnte dan nomor tujuan, lalu klik <strong>Kirim Pesan Uji Coba</strong> atau jalankan pengecekan target untuk melihat riwayat pesan terakhir di sini.
+                                    </p>
                                 </div>
-
-                                <div class="chat-time mono">
-                                    <span x-text="currentScenario.time">14:25</span>
-                                    <svg aria-hidden="true" class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-                                        <path d="m2.5 12.5 4 4L15 8"></path>
-                                        <path d="m9.5 13.5 3 3L21 8"></path>
-                                    </svg>
-                                </div>
-                            </div>
+                            @endforelse
                         </div>
                     </div>
 
@@ -363,8 +296,7 @@
                             <path d="M12 16v-4m0-3.5h.01"></path>
                         </svg>
                         <span>
-                            Seluruh variabel target, kode error, dan waktu terisi secara otomatis
-                            oleh sistem.
+                            Menampilkan {{ count($recentChats) }} pesan terakhir yang dikirim oleh bot Ardata Monitor via Fonnte dari database.
                         </span>
                     </p>
                 </div>

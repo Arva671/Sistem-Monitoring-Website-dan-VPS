@@ -7,8 +7,11 @@ use App\Models\ErrorLog;
 class IncidentService
 {
     public function __construct(
-        protected FonnteService $fonnteService
-    ) {}
+        protected FonnteService $fonnteService,
+        protected ?AiDiagnosisService $aiDiagnosisService = null
+    ) {
+        $this->aiDiagnosisService ??= new AiDiagnosisService;
+    }
 
     /**
      * Create a new incident or update an active unresolved incident with matching fingerprint,
@@ -55,6 +58,10 @@ class IncidentService
                 'last_occurred_at' => $now,
             ]);
 
+            if (empty($existing->ai_summary)) {
+                $this->aiDiagnosisService->analyzeIncident($existing);
+            }
+
             $this->fonnteService->sendIncidentAlert($existing, $extraUsageSummary, respectCooldown: true);
 
             return $existing->fresh();
@@ -78,9 +85,10 @@ class IncidentService
             'last_occurred_at' => $now,
         ]);
 
+        $this->aiDiagnosisService->analyzeIncident($log);
         $this->fonnteService->sendIncidentAlert($log, $extraUsageSummary, respectCooldown: false);
 
-        return $log;
+        return $log->fresh();
     }
 
     /**

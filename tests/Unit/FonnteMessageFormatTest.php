@@ -43,4 +43,24 @@ class FonnteMessageFormatTest extends TestCase
         $this->assertStringContainsString('Target: VPS-Client-Web-02', $recovery);
         $this->assertStringContainsString('07 Des 2026, 15:00 WIB', $recovery);
     }
+
+    public function test_incident_message_appends_ai_summary_when_present(): void
+    {
+        $fonnte = new FonnteService;
+
+        $log = new ErrorLog([
+            'target_type' => 'website',
+            'target_name' => 'ardatamedia.co.id',
+            'category' => 'website_down',
+            'http_code' => '502 Bad Gateway',
+            'initial_url' => 'https://ardatamedia.co.id',
+            'ai_summary' => "Penyebab Kemungkinan:\nBackend PHP-FPM berhenti.\n\nLangkah Perbaikan Cepat:\n1. Restart service PHP-FPM.",
+            'occurred_at' => Carbon::parse('2026-12-07 14:25:00', 'Asia/Jakarta')->utc(),
+            'last_occurred_at' => Carbon::parse('2026-12-07 14:25:00', 'Asia/Jakarta')->utc(),
+        ]);
+
+        $msg = $fonnte->buildIncidentMessage($log);
+        $this->assertStringContainsString('Analisa AI:', $msg);
+        $this->assertStringContainsString('Restart service PHP-FPM.', $msg);
+    }
 }

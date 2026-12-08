@@ -2,7 +2,9 @@
 
 namespace App\Models;
 
+use App\Casts\SafeEncryptedString;
 use App\Models\Concerns\HasMonitoringSchedule;
+use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
@@ -41,7 +43,7 @@ class Website extends Model
     protected function casts(): array
     {
         return [
-            'dummy_password' => 'encrypted',
+            'dummy_password' => SafeEncryptedString::class,
             'check_interval_minutes' => 'integer',
             'is_active' => 'boolean',
             'http_status' => 'integer',
@@ -81,5 +83,17 @@ class Website extends Model
     public function isHealthy(): bool
     {
         return $this->live_status === 'online' && ! $this->isProblematic();
+    }
+
+    /**
+     * Safely decrypt dummy login password without crashing if encrypted under another APP_KEY.
+     */
+    public function safeDummyPassword(): string
+    {
+        try {
+            return (string) ($this->dummy_password ?? '');
+        } catch (DecryptException) {
+            return '';
+        }
     }
 }

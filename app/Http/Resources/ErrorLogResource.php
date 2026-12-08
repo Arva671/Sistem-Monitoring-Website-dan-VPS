@@ -45,6 +45,11 @@ class ErrorLogResource extends JsonResource
             'redirect_url' => $this->redirect_url,
             'technical_log' => $this->technical_log,
             'technical_log_lines' => $lines,
+            'ai_summary' => $this->ai_summary,
+            'ai_analyzed_at' => $this->ai_analyzed_at?->toIso8601String(),
+            'formatted_ai_analyzed_at' => $this->ai_analyzed_at
+                ? MonitorFormat::drawerTimestamp($this->ai_analyzed_at)
+                : null,
             'detail_summary' => $this->buildDetailSummary($lines),
             'wa_sent' => (bool) $this->wa_sent,
             'status' => $this->status,

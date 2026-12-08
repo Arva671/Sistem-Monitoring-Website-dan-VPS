@@ -2,6 +2,8 @@
 
 namespace App\Models;
 
+use App\Casts\SafeEncryptedString;
+use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Database\Eloquent\Model;
 
 class WhatsappSetting extends Model
@@ -28,7 +30,7 @@ class WhatsappSetting extends Model
     protected function casts(): array
     {
         return [
-            'fonnte_token' => 'encrypted',
+            'fonnte_token' => SafeEncryptedString::class,
             'is_active' => 'boolean',
             'trigger_website_down' => 'boolean',
             'trigger_redirect' => 'boolean',
@@ -48,7 +50,7 @@ class WhatsappSetting extends Model
         return static::query()->first() ?? new static([
             'fonnte_token' => null,
             'target_recipient' => null,
-            'is_active' => false,
+            'is_active' => true,
             'trigger_website_down' => true,
             'trigger_redirect' => true,
             'trigger_login_failed' => true,
@@ -56,5 +58,27 @@ class WhatsappSetting extends Model
             'alert_cooldown_minutes' => 60,
             'notify_on_recovery' => true,
         ]);
+    }
+
+    /**
+     * Safely decrypt the stored Fonnte token without crashing if encrypted under another APP_KEY.
+     */
+    public function safeFonnteToken(): string
+    {
+        try {
+            return (string) ($this->fonnte_token ?? '');
+        } catch (DecryptException) {
+            return '';
+        }
+    }
+
+    /**
+     * Detect whether a stored encrypted token exists in DB but cannot be decrypted with current APP_KEY.
+     */
+    public function hasUnreadableToken(): bool
+    {
+        $raw = $this->getRawOriginal('fonnte_token') ?? ($this->attributes['fonnte_token'] ?? null);
+
+        return is_string($raw) && $raw !== '' && $this->safeFonnteToken() === '';
     }
 }

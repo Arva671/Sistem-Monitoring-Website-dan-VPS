@@ -1,5 +1,60 @@
 import Alpine from 'alpinejs';
 
+async function requestIncidentAiAnalysis(log) {
+  if (!log?.id) return null;
+
+  const csrfToken = document
+    .querySelector('meta[name="csrf-token"]')
+    ?.getAttribute('content');
+
+  const response = await fetch(`/logs/${log.id}/analyze`, {
+    method: 'POST',
+    headers: {
+      Accept: 'application/json',
+      'Content-Type': 'application/json',
+      ...(csrfToken ? { 'X-CSRF-TOKEN': csrfToken } : {}),
+    },
+    body: JSON.stringify({
+      force: Boolean(log.ai_summary),
+    }),
+  });
+
+  const data = await response.json().catch(() => ({}));
+  return { ok: response.ok && Boolean(data.success), data };
+}
+
+async function runAiDiagnosisOnDrawer(component, logProp) {
+  const currentLog = component[logProp];
+  if (!currentLog?.id || component.isAnalyzing) return;
+
+  component.isAnalyzing = true;
+  try {
+    const result = await requestIncidentAiAnalysis(currentLog);
+    if (result?.data?.log) {
+      component.aiLogsCache[result.data.log.id] = result.data.log;
+      component[logProp] = result.data.log;
+    }
+    window.dispatchEvent(
+      new CustomEvent('notify', {
+        detail: {
+          message:
+            result?.data?.message ||
+            (result?.ok ? 'Analisa AI selesai.' : 'Gagal menjalankan analisa AI.'),
+          type: result?.ok ? 'success' : 'error',
+        },
+      })
+    );
+  } catch {
+    window.dispatchEvent(
+      new CustomEvent('notify', {
+        detail: { message: 'Gagal menghubungi server untuk analisa AI.', type: 'error' },
+      })
+    );
+  } finally {
+    component.isAnalyzing = false;
+  }
+}
+
 Alpine.data('toastManager', (initialSuccess = null, initialError = null) => ({
   toasts: [],
 
@@ -47,6 +102,8 @@ Alpine.data('websitePage', (config = {}) => ({
   isDeleting: false,
 
   debugLog: null,
+  aiLogsCache: {},
+  isAnalyzing: false,
   isResolving: false,
   isRechecking: false,
 
@@ -106,13 +163,21 @@ Alpine.data('websitePage', (config = {}) => ({
   },
 
   openDebug(logPayload) {
+    this.isAnalyzing = false;
     this.isResolving = false;
     this.isRechecking = false;
-    this.debugLog = logPayload;
+    this.debugLog =
+      logPayload?.id && this.aiLogsCache[logPayload.id]
+        ? this.aiLogsCache[logPayload.id]
+        : logPayload;
   },
 
   closeDebug() {
     this.debugLog = null;
+  },
+
+  async analyzeAiLog() {
+    return runAiDiagnosisOnDrawer(this, 'debugLog');
   },
 }));
 
@@ -176,97 +241,35 @@ Alpine.data('vpsPage', (config = {}) => ({
 
 Alpine.data('logsPage', (initialLog = null) => ({
   selectedLog: initialLog,
+  aiLogsCache: initialLog?.id ? { [initialLog.id]: initialLog } : {},
+  isAnalyzing: false,
   isResolving: false,
   isRechecking: false,
 
   selectLog(log) {
+    this.isAnalyzing = false;
     this.isResolving = false;
     this.isRechecking = false;
-    this.selectedLog = log;
+    this.selectedLog =
+      log?.id && this.aiLogsCache[log.id] ? this.aiLogsCache[log.id] : log;
   },
 
   closeDrawer() {
     this.selectedLog = null;
   },
+
+  async analyzeAiLog() {
+    return runAiDiagnosisOnDrawer(this, 'selectedLog');
+  },
 }));
 
 Alpine.data('whatsappPage', (config = {}) => ({
-  isActive: Boolean(config.isActive),
   showToken: false,
   tokenInput: '',
   recipientInput: config.targetRecipient || '',
   maskedToken: config.maskedToken || '',
-  activeScenario: 'redirect',
   isSaving: false,
   isTesting: false,
-
-  scenarios: {
-    redirect: {
-      label: 'Redirect Asing',
-      time: '14:25',
-      status: 'Terdeteksi Redirect ke URL Asing',
-      target: 'https://ardatamedia.co.id',
-      isTargetUrl: true,
-      details: [
-        { label: 'Kode HTTP', value: '302 Found', mono: true, isUrl: false },
-        {
-          label: 'Dialihkan ke',
-          value: 'https://domain-asing.xyz/promo',
-          mono: false,
-          isUrl: true,
-        },
-      ],
-    },
-    down: {
-      label: 'Website Down',
-      time: '14:22',
-      status: 'Website tidak dapat diakses',
-      target: 'https://promo.ardatamedia.co.id',
-      isTargetUrl: true,
-      details: [
-        {
-          label: 'Kode HTTP',
-          value: '503 Service Unavailable',
-          mono: true,
-          isUrl: false,
-        },
-      ],
-    },
-    login: {
-      label: 'Login Gagal',
-      time: '14:24',
-      status: 'Simulasi Login Gagal',
-      target: 'https://app.klien-retail.id',
-      isTargetUrl: true,
-      details: [
-        {
-          label: 'Kode HTTP',
-          value: '504 Gateway Timeout',
-          mono: true,
-          isUrl: false,
-        },
-      ],
-    },
-    vps: {
-      label: 'VPS Penuh',
-      time: '14:18',
-      status: 'Penggunaan penyimpanan melewati ambang batas',
-      target: 'VPS-Client-Web-02',
-      isTargetUrl: false,
-      details: [
-        {
-          label: 'Penggunaan',
-          value: '92% (184 / 200 GB)',
-          mono: true,
-          isUrl: false,
-        },
-      ],
-    },
-  },
-
-  get currentScenario() {
-    return this.scenarios[this.activeScenario] || this.scenarios.redirect;
-  },
 
   async copyToken() {
     const val = this.tokenInput.trim() || this.maskedToken || '';

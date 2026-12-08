@@ -27,4 +27,13 @@ return [
         'endpoint' => env('FONNTE_API_URL', 'https://api.fonnte.com/send'),
     ],
 
+    'ai' => [
+        'enabled' => filter_var(env('AI_ENABLED', true), FILTER_VALIDATE_BOOL),
+        'provider' => env('AI_PROVIDER', 'gemini'),
+        'api_key' => env('AI_API_KEY'),
+        'model' => env('AI_MODEL', 'gemini-3.5-flash-lite'),
+        'base_url' => env('AI_BASE_URL'),
+        'timeout' => (int) env('AI_TIMEOUT', 15),
+    ],
+
 ];

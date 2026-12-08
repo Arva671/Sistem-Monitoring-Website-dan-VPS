@@ -4,8 +4,10 @@ namespace App\Http\Controllers;
 
 use App\Http\Requests\UpdateWhatsappSettingRequest;
 use App\Http\Resources\WhatsappSettingResource;
+use App\Models\AlertHistory;
 use App\Models\WhatsappSetting;
 use App\Services\FonnteService;
+use App\Support\MonitorFormat;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -20,7 +22,40 @@ class WhatsappSettingController extends Controller
     {
         $settings = WhatsappSettingResource::make(WhatsappSetting::current())->resolve();
 
-        return view('whatsapp.index', compact('settings'));
+        $recentChats = AlertHistory::query()
+            ->orderByDesc('sent_at')
+            ->orderByDesc('id')
+            ->limit(5)
+            ->get()
+            ->reverse()
+            ->values()
+            ->map(function (AlertHistory $item): array {
+                $typeMeta = match ($item->alert_type) {
+                    'recovery' => ['label' => 'Pemulihan Sistem', 'tone' => 'tone-ok'],
+                    'test' => ['label' => 'Uji Coba Gateway', 'tone' => 'tone-accent'],
+                    default => ['label' => 'Alert Insiden', 'tone' => 'tone-danger'],
+                };
+
+                $sentWib = MonitorFormat::toWib($item->sent_at);
+
+                return [
+                    'id' => $item->id,
+                    'alert_type' => $item->alert_type,
+                    'type_label' => $typeMeta['label'],
+                    'type_tone' => $typeMeta['tone'],
+                    'target_name' => $item->target_name,
+                    'recipient' => $item->recipient,
+                    'message' => $item->message,
+                    'is_success' => (bool) $item->is_success,
+                    'error_message' => $item->error_message,
+                    'sent_date_full' => MonitorFormat::fullDateId($item->sent_at),
+                    'sent_short_time' => $sentWib ? $sentWib->format('H:i') : '-',
+                    'sent_full_wib' => MonitorFormat::drawerTimestamp($item->sent_at),
+                ];
+            })
+            ->all();
+
+        return view('whatsapp.index', compact('settings', 'recentChats'));
     }
 
     public function update(UpdateWhatsappSettingRequest $request): RedirectResponse
@@ -37,7 +72,7 @@ class WhatsappSettingController extends Controller
         $setting->target_recipient = isset($validated['target_recipient']) && trim($validated['target_recipient']) !== ''
             ? trim($validated['target_recipient'])
             : null;
-        $setting->is_active = (bool) $validated['is_active'];
+        $setting->is_active = true;
         $setting->trigger_website_down = (bool) $validated['trigger_website_down'];
         $setting->trigger_redirect = (bool) $validated['trigger_redirect'];
         $setting->trigger_login_failed = (bool) $validated['trigger_login_failed'];
