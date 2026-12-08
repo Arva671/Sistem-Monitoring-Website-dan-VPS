@@ -234,89 +234,91 @@
                 </a>
             </header>
 
-            <table class="incident-table">
-                <colgroup>
-                    <col class="col-indicator" />
-                    <col class="col-time" />
-                    <col class="col-target" />
-                    <col class="col-category" />
-                    <col />
-                    <col class="col-alert" />
-                </colgroup>
-                <thead>
-                    <tr>
-                        <th aria-label="Tingkat keparahan"></th>
-                        <th>Waktu</th>
-                        <th>Target</th>
-                        <th>Kategori Masalah</th>
-                        <th>Detail Insiden</th>
-                        <th>Notifikasi</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    @forelse($latestLogs as $log)
-                        @php
-                            $catMeta = MonitorFormat::categoryMeta($log['category'], 'dashboard');
-                        @endphp
+            <div class="table-scroll">
+                <table class="incident-table">
+                    <colgroup>
+                        <col class="col-indicator" />
+                        <col class="col-time" />
+                        <col class="col-target" />
+                        <col class="col-category" />
+                        <col />
+                        <col class="col-alert" />
+                    </colgroup>
+                    <thead>
                         <tr>
-                            <td>
-                                <span class="incident-indicator {{ $catMeta['tone'] }}">
-                                    @if($catMeta['isWarn'])
-                                        <svg aria-hidden="true" class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                                            <path d="M10.5 4.9 3.2 17.6A1.6 1.6 0 0 0 4.6 20h14.8a1.6 1.6 0 0 0 1.4-2.4L13.5 4.9a1.7 1.7 0 0 0-3 0Z"></path>
-                                            <path d="M12 9v4m0 3.5h.01"></path>
-                                        </svg>
+                            <th aria-label="Tingkat keparahan"></th>
+                            <th>Waktu</th>
+                            <th>Target</th>
+                            <th>Kategori Masalah</th>
+                            <th>Detail Insiden</th>
+                            <th>Notifikasi</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @forelse($latestLogs as $log)
+                            @php
+                                $catMeta = MonitorFormat::categoryMeta($log['category'], 'dashboard');
+                            @endphp
+                            <tr>
+                                <td>
+                                    <span class="incident-indicator {{ $catMeta['tone'] }}">
+                                        @if($catMeta['isWarn'])
+                                            <svg aria-hidden="true" class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                                <path d="M10.5 4.9 3.2 17.6A1.6 1.6 0 0 0 4.6 20h14.8a1.6 1.6 0 0 0 1.4-2.4L13.5 4.9a1.7 1.7 0 0 0-3 0Z"></path>
+                                                <path d="M12 9v4m0 3.5h.01"></path>
+                                            </svg>
+                                        @else
+                                            <svg aria-hidden="true" class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                                <circle cx="12" cy="12" r="8.5"></circle>
+                                                <path d="M12 7.8v4.7m0 3.7h.01"></path>
+                                            </svg>
+                                        @endif
+                                    </span>
+                                </td>
+                                <td class="mono">{{ $log['formatted_time_wib'] }}</td>
+                                <td>
+                                    <a class="table-target" href="{{ route('logs.index', ['inspect' => $log['id']]) }}">
+                                        {{ $log['target_name'] }}
+                                    </a>
+                                </td>
+                                <td>
+                                    <span class="badge {{ $catMeta['tone'] }}">{{ $catMeta['label'] }}</span>
+                                </td>
+                                <td class="mono">{{ $log['detail_summary'] }}</td>
+                                <td>
+                                    @if($log['wa_sent'])
+                                        <span class="badge tone-ok">
+                                            <x-whatsapp-icon :size="12" />
+                                            Alert WA Terkirim
+                                        </span>
                                     @else
-                                        <svg aria-hidden="true" class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                                            <circle cx="12" cy="12" r="8.5"></circle>
-                                            <path d="M12 7.8v4.7m0 3.7h.01"></path>
-                                        </svg>
+                                        <span class="badge tone-neutral">Belum Terkirim</span>
                                     @endif
-                                </span>
-                            </td>
-                            <td class="mono">{{ $log['formatted_time_wib'] }}</td>
-                            <td>
-                                <a class="table-target" href="{{ route('logs.index', ['inspect' => $log['id']]) }}">
-                                    {{ $log['target_name'] }}
-                                </a>
-                            </td>
-                            <td>
-                                <span class="badge {{ $catMeta['tone'] }}">{{ $catMeta['label'] }}</span>
-                            </td>
-                            <td class="mono">{{ $log['detail_summary'] }}</td>
-                            <td>
-                                @if($log['wa_sent'])
-                                    <span class="badge tone-ok">
-                                        <x-whatsapp-icon :size="12" />
-                                        Alert WA Terkirim
-                                    </span>
-                                @else
-                                    <span class="badge tone-neutral">Belum Terkirim</span>
-                                @endif
-                            </td>
-                        </tr>
-                    @empty
-                        <tr>
-                            <td colspan="6" class="empty-state">
-                                <div class="empty-box" style="padding: 18px 12px;">
-                                    <span class="empty-icon">
-                                        <svg aria-hidden="true" class="icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                                            <path d="M13.5 3.5H6a1.5 1.5 0 0 0-1.5 1.5v14A1.5 1.5 0 0 0 6 20.5h12a1.5 1.5 0 0 0 1.5-1.5v-9.5Z"></path>
-                                            <path d="M13.5 3.5V9.5h6"></path>
-                                            <path d="m9 14.5 2 2 4-4"></path>
-                                        </svg>
-                                    </span>
-                                    <strong>Belum ada catatan insiden</strong>
-                                    <p>
-                                        Seluruh layanan terpantau stabil atau belum terdapat riwayat
-                                        gangguan yang tercatat.
-                                    </p>
-                                </div>
-                            </td>
-                        </tr>
-                    @endforelse
-                </tbody>
-            </table>
+                                </td>
+                            </tr>
+                        @empty
+                            <tr>
+                                <td colspan="6" class="empty-state">
+                                    <div class="empty-box" style="padding: 18px 12px;">
+                                        <span class="empty-icon">
+                                            <svg aria-hidden="true" class="icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                                <path d="M13.5 3.5H6a1.5 1.5 0 0 0-1.5 1.5v14A1.5 1.5 0 0 0 6 20.5h12a1.5 1.5 0 0 0 1.5-1.5v-9.5Z"></path>
+                                                <path d="M13.5 3.5V9.5h6"></path>
+                                                <path d="m9 14.5 2 2 4-4"></path>
+                                            </svg>
+                                        </span>
+                                        <strong>Belum ada catatan insiden</strong>
+                                        <p>
+                                            Seluruh layanan terpantau stabil atau belum terdapat riwayat
+                                            gangguan yang tercatat.
+                                        </p>
+                                    </div>
+                                </td>
+                            </tr>
+                        @endforelse
+                    </tbody>
+                </table>
+            </div>
         </section>
     </div>
 @endsection

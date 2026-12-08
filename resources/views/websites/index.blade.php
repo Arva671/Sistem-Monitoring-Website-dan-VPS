@@ -127,7 +127,8 @@
             </form>
 
             <div class="panel table-panel">
-                <table class="website-table">
+                <div class="table-scroll">
+                    <table class="website-table">
                     <colgroup>
                         <col style="width: 21%;" />
                         <col style="width: 10%;" />
@@ -307,6 +308,7 @@
                         @endforelse
                     </tbody>
                 </table>
+                </div>
 
                 <div class="table-footer">
                     <span>Menampilkan {{ count($websites) }} target</span>

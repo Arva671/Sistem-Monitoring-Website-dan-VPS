@@ -86,7 +86,8 @@
                 </form>
 
                 <div class="panel table-panel">
-                    <table class="log-table">
+                    <div class="table-scroll">
+                        <table class="log-table">
                         <colgroup>
                             <col style="width: 21%;" />
                             <col style="width: 24%;" />
@@ -166,6 +167,7 @@
                             @endforelse
                         </tbody>
                     </table>
+                    </div>
 
                     <div class="table-footer">
                         <span>Menampilkan {{ count($logs) }} dari {{ $meta['total'] }} insiden</span>
