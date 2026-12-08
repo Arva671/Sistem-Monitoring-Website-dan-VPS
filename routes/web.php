@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\ErrorLogController;
+use App\Http\Controllers\NotificationHistoryController;
 use App\Http\Controllers\VpsController;
 use App\Http\Controllers\WebsiteController;
 use App\Http\Controllers\WhatsappSettingController;
@@ -9,6 +10,7 @@ use Illuminate\Support\Facades\Route;
 
 // Dashboard Overview
 Route::get('/', [DashboardController::class, 'index'])->name('dashboard');
+Route::get('/monitoring/status', [DashboardController::class, 'status'])->name('monitoring.status');
 
 // Manajemen Website
 Route::get('/websites', [WebsiteController::class, 'index'])->name('websites.index');
@@ -30,6 +32,9 @@ Route::get('/logs/export', [ErrorLogController::class, 'export'])->name('logs.ex
 Route::get('/logs', [ErrorLogController::class, 'index'])->name('logs.index');
 Route::post('/logs/{errorLog}/analyze', [ErrorLogController::class, 'analyze'])->whereNumber('errorLog')->name('logs.analyze');
 Route::patch('/logs/{errorLog}/resolve', [ErrorLogController::class, 'resolve'])->whereNumber('errorLog')->name('logs.resolve');
+
+// Riwayat Notifikasi
+Route::get('/notifications', [NotificationHistoryController::class, 'index'])->name('notifications.index');
 
 // Integrasi WhatsApp (Fonnte)
 Route::get('/whatsapp', [WhatsappSettingController::class, 'index'])->name('whatsapp.index');

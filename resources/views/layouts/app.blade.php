@@ -25,7 +25,11 @@
 <body>
     <div
         class="app-shell"
-        x-data="{ mobileNavOpen: false }"
+        x-data="appShell({
+            lastCheckedAt: @js($shellLastCheckedIso ?? null),
+            lastCheckedWib: @js($shellLastCheckedWib ?? 'Belum dicek'),
+            statusUrl: @js(route('monitoring.status')),
+        })"
         @keydown.escape.window="mobileNavOpen = false"
     >
         <div
@@ -147,7 +151,7 @@
                     <span class="status-dot"></span>
                     <div>
                         <strong>Pemantauan Otomatis Aktif</strong>
-                        <small>Interval pengecekan 5 menit</small>
+                        <small>Terakhir cek: <span class="mono" x-text="lastCheckedWib">{{ $shellLastCheckedWib ?? 'Belum dicek' }}</span></small>
                     </div>
                 </div>
 
@@ -200,39 +204,140 @@
     </div>
 
     <div
-        x-data="toastManager(@js(session('success')), @js(session('error')))"
+        x-data="notificationDock({
+            initialSuccess: @js(session('success')),
+            initialError: @js(session('error')),
+            serverNotifications: @js($shellNotifications ?? []),
+        })"
         @notify.window="push($event.detail.message, $event.detail.type || 'success')"
-        class="toast-region"
-        role="status"
-        aria-live="polite"
+        @keydown.escape.window="isOpen = false"
+        class="notif-dock"
+        role="region"
+        aria-label="Notifikasi dan riwayat"
         x-cloak
     >
-        <template x-for="toast in toasts" :key="toast.id">
-            <div
-                class="toast"
-                :class="toast.type === 'error' ? 'toast-error' : ''"
-                x-transition.opacity.duration.200ms
-            >
-                <template x-if="toast.type !== 'error'">
-                    <svg aria-hidden="true" class="icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
-                        <circle cx="12" cy="12" r="8.5"></circle>
-                        <path d="m8.5 12 2.3 2.3 4.7-4.8"></path>
-                    </svg>
-                </template>
-                <template x-if="toast.type === 'error'">
-                    <svg aria-hidden="true" class="icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
-                        <circle cx="12" cy="12" r="8.5"></circle>
-                        <path d="M12 7.8v4.7m0 3.7h.01"></path>
-                    </svg>
-                </template>
-                <span x-text="toast.message"></span>
-                <button type="button" aria-label="Tutup notifikasi" @click="dismiss(toast.id)">
+        <section
+            class="notif-popover"
+            x-show="isOpen"
+            x-transition:enter="notif-pop-enter"
+            x-transition:enter-start="notif-pop-start"
+            x-transition:enter-end="notif-pop-end"
+            x-transition:leave="notif-pop-leave"
+            x-transition:leave-start="notif-pop-end"
+            x-transition:leave-end="notif-pop-start"
+            aria-label="Riwayat Notifikasi"
+        >
+            <header class="notif-popover-header">
+                <div class="notif-popover-title">
                     <svg aria-hidden="true" class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"></path>
+                        <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"></path>
+                    </svg>
+                    <strong>Riwayat Notifikasi</strong>
+                </div>
+                <button
+                    type="button"
+                    class="icon-button"
+                    aria-label="Tutup riwayat notifikasi"
+                    @click="isOpen = false"
+                >
+                    <svg aria-hidden="true" class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="m6 6 12 12M18 6 6 18"></path>
+                    </svg>
+                </button>
+            </header>
+
+            <div class="notif-popover-list">
+                <template x-if="history.length === 0">
+                    <div class="notif-popover-empty">
+                        <p>Belum ada riwayat notifikasi sistem.</p>
+                    </div>
+                </template>
+
+                <template x-for="item in history" :key="item.id">
+                    <a :href="item.url || '{{ route('notifications.index') }}'" class="notif-history-item">
+                        <span
+                            class="notif-item-dot"
+                            :class="item.tone === 'danger' ? 'tone-danger' : (item.tone === 'ok' ? 'tone-ok' : 'tone-accent')"
+                        ></span>
+                        <div class="notif-item-body">
+                            <div class="notif-item-top">
+                                <span class="badge" :class="item.tone === 'danger' ? 'tone-danger' : (item.tone === 'ok' ? 'tone-ok' : 'tone-accent')" x-text="item.badge"></span>
+                                <span class="mono notif-item-time" x-text="item.time_wib"></span>
+                            </div>
+                            <strong x-text="item.title"></strong>
+                            <p x-text="item.message"></p>
+                        </div>
+                    </a>
+                </template>
+            </div>
+
+            <footer class="notif-popover-footer">
+                <a href="{{ route('notifications.index') }}">Lihat seluruh riwayat &rarr;</a>
+            </footer>
+        </section>
+
+        <div class="notif-dock-row">
+            <div
+                x-show="activeToast !== null"
+                x-transition:enter="notif-slide-enter"
+                x-transition:enter-start="notif-slide-start"
+                x-transition:enter-end="notif-slide-end"
+                x-transition:leave="notif-slide-leave"
+                x-transition:leave-start="notif-slide-end"
+                x-transition:leave-end="notif-slide-start"
+                class="notif-attached-toast"
+                :class="activeToast?.type === 'error' ? 'is-error' : ''"
+                role="status"
+                aria-live="polite"
+            >
+                <span class="notif-toast-icon">
+                    <template x-if="activeToast?.type !== 'error'">
+                        <svg aria-hidden="true" class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                            <circle cx="12" cy="12" r="8.5"></circle>
+                            <path d="m8.5 12 2.3 2.3 4.7-4.8"></path>
+                        </svg>
+                    </template>
+                    <template x-if="activeToast?.type === 'error'">
+                        <svg aria-hidden="true" class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                            <circle cx="12" cy="12" r="8.5"></circle>
+                            <path d="M12 7.8v4.7m0 3.7h.01"></path>
+                        </svg>
+                    </template>
+                </span>
+                <span class="notif-toast-text" x-text="activeToast?.message || ''"></span>
+                <button
+                    type="button"
+                    class="notif-toast-close"
+                    aria-label="Tutup notifikasi"
+                    title="Tutup notifikasi"
+                    @click="dismissActiveToast()"
+                >
+                    <svg aria-hidden="true" class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                         <path d="m6 6 12 12M18 6 6 18"></path>
                     </svg>
                 </button>
             </div>
-        </template>
+
+            <button
+                type="button"
+                class="notif-bubble-btn"
+                :class="{ 'is-open': isOpen, 'has-attached': activeToast !== null, 'is-pulsing': pulseBubble }"
+                aria-label="Buka riwayat notifikasi"
+                :aria-expanded="isOpen ? 'true' : 'false'"
+                @click="togglePanel()"
+            >
+                <svg aria-hidden="true" class="icon" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"></path>
+                    <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"></path>
+                </svg>
+                <span
+                    class="notif-unread-badge mono"
+                    x-show="unreadCount > 0 && !isOpen"
+                    x-text="unreadCount > 9 ? '9+' : unreadCount"
+                ></span>
+            </button>
+        </div>
     </div>
 </body>
 </html>

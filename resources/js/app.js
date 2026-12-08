@@ -55,29 +55,191 @@ async function runAiDiagnosisOnDrawer(component, logProp) {
   }
 }
 
-Alpine.data('toastManager', (initialSuccess = null, initialError = null) => ({
-  toasts: [],
+Alpine.data('appShell', (config = {}) => ({
+  mobileNavOpen: false,
+  lastCheckedAt: config.lastCheckedAt || null,
+  lastCheckedWib: config.lastCheckedWib || 'Belum dicek',
+  statusUrl: config.statusUrl || '/monitoring/status',
+  pollTimer: null,
+  isReloading: false,
 
   init() {
-    if (initialSuccess) {
-      this.push(initialSuccess, 'success');
+    this.pollTimer = window.setInterval(() => {
+      this.pollStatus();
+    }, 15000);
+
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) {
+        this.pollStatus();
+      }
+    });
+  },
+
+  hasActiveOverlay() {
+    const overlays = document.querySelectorAll('.modal-backdrop, .debug-drawer-overlay, .debug-drawer');
+    return Array.from(overlays).some((el) => {
+      const rect = el.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0;
+    });
+  },
+
+  async pollStatus() {
+    if (document.hidden || this.isReloading) return;
+
+    try {
+      const response = await fetch(this.statusUrl, {
+        headers: { Accept: 'application/json' },
+        cache: 'no-store',
+      });
+      if (!response.ok) return;
+
+      const data = await response.json();
+      if (data.last_checked_wib) {
+        this.lastCheckedWib = data.last_checked_wib;
+      }
+
+      if (data.last_checked_at && data.last_checked_at !== this.lastCheckedAt) {
+        const message = `Analisa otomatis selesai (${data.last_checked_wib}) — ${data.status_summary}.`;
+        const type = data.has_problem ? 'error' : 'success';
+
+        if (!this.hasActiveOverlay()) {
+          try {
+            window.sessionStorage.setItem(
+              'ardata_auto_refresh_notice',
+              JSON.stringify({ message, type })
+            );
+          } catch {
+            // ignore storage errors
+          }
+          this.isReloading = true;
+          window.location.reload();
+        } else {
+          this.lastCheckedAt = data.last_checked_at;
+          window.dispatchEvent(
+            new CustomEvent('notify', {
+              detail: {
+                message: `${message} Tutup panel ini atau muat ulang halaman untuk melihat data terbaru.`,
+                type,
+              },
+            })
+          );
+        }
+      }
+    } catch {
+      // ignore transient polling network errors
     }
-    if (initialError) {
-      this.push(initialError, 'error');
+  },
+}));
+
+Alpine.data('notificationDock', (config = {}) => ({
+  isOpen: false,
+  activeToast: null,
+  pulseBubble: false,
+  unreadCount: 0,
+  history: [],
+
+  init() {
+    const serverItems = Array.isArray(config.serverNotifications)
+      ? config.serverNotifications
+      : [];
+
+    let localItems = [];
+    try {
+      const saved = window.sessionStorage.getItem('ardata_local_notif_log');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          localItems = parsed;
+        }
+      }
+    } catch {
+      localItems = [];
+    }
+
+    this.history = [...localItems, ...serverItems].slice(0, 15);
+
+    try {
+      const rawNotice = window.sessionStorage.getItem('ardata_auto_refresh_notice');
+      if (rawNotice) {
+        window.sessionStorage.removeItem('ardata_auto_refresh_notice');
+        const parsed = JSON.parse(rawNotice);
+        if (parsed?.message) {
+          this.push(parsed.message, parsed.type || 'success', {
+            badge: 'Cek Otomatis',
+            title: 'Pemantauan Berkala',
+          });
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+
+    if (config.initialSuccess) {
+      this.push(config.initialSuccess, 'success', {
+        badge: 'Info Sistem',
+        title: 'Status Sistem',
+      });
+    }
+    if (config.initialError) {
+      this.push(config.initialError, 'error', {
+        badge: 'Peringatan',
+        title: 'Status Sistem',
+      });
     }
   },
 
-  push(message, type = 'success') {
+  push(message, type = 'success', meta = {}) {
     if (!message) return;
-    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    this.toasts.push({ id, message, type });
+
+    const now = new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    const timeLabel = `${pad(now.getHours())}:${pad(now.getMinutes())} WIB`;
+    const id = `local-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+
+    const entry = {
+      id,
+      badge: meta.badge || (type === 'error' ? 'Peringatan' : 'Notifikasi'),
+      title: meta.title || 'Ardata Monitor',
+      message,
+      tone: type === 'error' ? 'danger' : 'ok',
+      time_wib: timeLabel,
+      url: meta.url || '/notifications',
+    };
+
+    this.history = [entry, ...this.history].slice(0, 15);
+    try {
+      const localOnly = this.history.filter((item) => String(item.id).startsWith('local-')).slice(0, 6);
+      window.sessionStorage.setItem('ardata_local_notif_log', JSON.stringify(localOnly));
+    } catch {
+      // ignore storage errors
+    }
+
+    if (!this.isOpen) {
+      this.unreadCount += 1;
+    }
+
+    this.pulseBubble = true;
     window.setTimeout(() => {
-      this.dismiss(id);
-    }, 4500);
+      this.pulseBubble = false;
+    }, 650);
+
+    // Re-trigger slide-left animation from the bubble on every new notification
+    this.activeToast = null;
+    this.$nextTick(() => {
+      this.activeToast = { id, message, type };
+    });
   },
 
-  dismiss(id) {
-    this.toasts = this.toasts.filter((item) => item.id !== id);
+  dismissActiveToast() {
+    this.activeToast = null;
+  },
+
+  togglePanel() {
+    this.isOpen = !this.isOpen;
+    if (this.isOpen) {
+      this.unreadCount = 0;
+      this.activeToast = null;
+    }
   },
 }));
 

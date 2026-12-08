@@ -7,6 +7,7 @@ use App\Models\Website;
 use App\Services\VpsMonitorService;
 use App\Services\WebsiteMonitorService;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\Cache;
 
 class RunMonitoringCommand extends Command
 {
@@ -27,6 +28,8 @@ class RunMonitoringCommand extends Command
 
     public function handle(): int
     {
+        Cache::put('monitor:scheduler_last_run', now()->timestamp, 180);
+
         $websiteId = $this->option('website');
         $vpsId = $this->option('vps');
         $force = (bool) $this->option('force');

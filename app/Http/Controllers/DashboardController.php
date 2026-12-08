@@ -8,8 +8,12 @@ use App\Models\ErrorLog;
 use App\Models\MonitoringLog;
 use App\Models\VpsServer;
 use App\Models\Website;
+use App\Support\MonitorFormat;
 use Carbon\Carbon;
 use Illuminate\Contracts\View\View;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Support\Facades\Cache;
+use Symfony\Component\Process\PhpExecutableFinder;
 
 class DashboardController extends Controller
 {
@@ -87,5 +91,95 @@ class DashboardController extends Controller
         $latestLogs = ErrorLogResource::collection($latestLogModels)->resolve();
 
         return view('dashboard.index', compact('kpis', 'lastCheckedAt', 'vpsServers', 'latestLogs'));
+    }
+
+    public function status(): JsonResponse
+    {
+        $this->triggerDueChecksIfSchedulerIdle();
+
+        $websites = Website::query()->get();
+        $totalWebsites = $websites->count();
+        $problemWebsites = $websites->filter(fn (Website $w): bool => $w->isProblematic())->count();
+        $onlineWebsites = $websites->filter(
+            fn (Website $w): bool => $w->live_status === 'online' && ! $w->isProblematic()
+        )->count();
+
+        $vpsModels = VpsServer::query()->get();
+        $totalVps = $vpsModels->count();
+        $warningVps = $vpsModels->whereIn('status', ['warning', 'penuh'])->count();
+
+        $latestWebsiteCheck = $websites->max('last_checked_at');
+        $latestVpsCheck = $vpsModels->max('last_checked_at');
+        $lastCheckedAt = collect([$latestWebsiteCheck, $latestVpsCheck])
+            ->filter()
+            ->map(fn ($dt): Carbon => Carbon::parse($dt))
+            ->sortDesc()
+            ->first();
+
+        $parts = [];
+        if ($totalWebsites > 0) {
+            $parts[] = sprintf('%d/%d Website Online', $onlineWebsites, $totalWebsites);
+            if ($problemWebsites > 0) {
+                $parts[] = sprintf('%d Bermasalah', $problemWebsites);
+            }
+        }
+        if ($totalVps > 0) {
+            $parts[] = $warningVps > 0
+                ? sprintf('%d VPS Warning/Penuh', $warningVps)
+                : sprintf('%d VPS Aman', $totalVps);
+        }
+
+        return response()->json([
+            'last_checked_at' => $lastCheckedAt?->toIso8601String(),
+            'last_checked_wib' => MonitorFormat::timeWib($lastCheckedAt, true),
+            'total_websites' => $totalWebsites,
+            'online_websites' => $onlineWebsites,
+            'problem_websites' => $problemWebsites,
+            'total_vps' => $totalVps,
+            'warning_vps' => $warningVps,
+            'unresolved_logs' => ErrorLog::query()->where('status', 'unresolved')->count(),
+            'has_problem' => $problemWebsites > 0 || $warningVps > 0,
+            'status_summary' => count($parts) > 0 ? implode(', ', $parts) : 'Belum ada target aktif',
+        ]);
+    }
+
+    protected function triggerDueChecksIfSchedulerIdle(): void
+    {
+        if (app()->runningUnitTests()) {
+            return;
+        }
+
+        $lastSchedulerRun = (int) Cache::get('monitor:scheduler_last_run', 0);
+        if ($lastSchedulerRun > 0 && (now()->timestamp - $lastSchedulerRun) < 90) {
+            return;
+        }
+
+        $now = now();
+        $hasDueWebsite = Website::query()->active()->get()->contains(
+            fn (Website $website): bool => $website->isDueForCheck($now)
+        );
+        $hasDueVps = ! $hasDueWebsite && VpsServer::query()->active()->get()->contains(
+            fn (VpsServer $vps): bool => $vps->isDueForCheck($now)
+        );
+
+        if (! $hasDueWebsite && ! $hasDueVps) {
+            return;
+        }
+
+        $lock = Cache::lock('monitor:web_fallback_lock', 55);
+        if (! $lock->get()) {
+            return;
+        }
+
+        $phpBinary = (new PhpExecutableFinder)->find(false) ?: PHP_BINARY;
+        $artisanPath = base_path('artisan');
+
+        if (DIRECTORY_SEPARATOR === '\\') {
+            $cmd = sprintf('start /B "" %s %s monitor:run > NUL 2>&1', escapeshellarg($phpBinary), escapeshellarg($artisanPath));
+            @pclose(@popen($cmd, 'r'));
+        } else {
+            $cmd = sprintf('%s %s monitor:run > /dev/null 2>&1 &', escapeshellarg($phpBinary), escapeshellarg($artisanPath));
+            @exec($cmd);
+        }
     }
 }
