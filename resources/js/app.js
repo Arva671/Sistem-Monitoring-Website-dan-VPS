@@ -57,6 +57,8 @@ async function runAiDiagnosisOnDrawer(component, logProp) {
 
 Alpine.data('appShell', (config = {}) => ({
   mobileNavOpen: false,
+  sidebarCollapsed: false,
+  autoRefreshEnabled: true,
   lastCheckedAt: config.lastCheckedAt || null,
   lastCheckedWib: config.lastCheckedWib || 'Belum dicek',
   statusUrl: config.statusUrl || '/monitoring/status',
@@ -64,15 +66,32 @@ Alpine.data('appShell', (config = {}) => ({
   isReloading: false,
 
   init() {
-    this.pollTimer = window.setInterval(() => {
-      this.pollStatus();
-    }, 15000);
+    try {
+      this.sidebarCollapsed = window.localStorage.getItem('ardata_sidebar_collapsed') === '1';
+    } catch {
+      this.sidebarCollapsed = false;
+    }
+  },
 
-    document.addEventListener('visibilitychange', () => {
-      if (!document.hidden) {
-        this.pollStatus();
-      }
-    });
+  toggleAutoRefresh() {
+    this.autoRefreshEnabled = !this.autoRefreshEnabled;
+    try {
+      window.localStorage.setItem('ardata_auto_refresh', this.autoRefreshEnabled ? '1' : '0');
+    } catch {
+      // ignore storage errors
+    }
+  },
+
+  toggleSidebar() {
+    this.sidebarCollapsed = !this.sidebarCollapsed;
+    try {
+      window.localStorage.setItem(
+        'ardata_sidebar_collapsed',
+        this.sidebarCollapsed ? '1' : '0'
+      );
+    } catch {
+      // ignore storage errors
+    }
   },
 
   hasActiveOverlay() {
@@ -138,6 +157,43 @@ Alpine.data('notificationDock', (config = {}) => ({
   unreadCount: 0,
   history: [],
 
+  getSeenIds() {
+    try {
+      const raw = window.localStorage.getItem('ardata_seen_notif_ids');
+      const parsed = raw ? JSON.parse(raw) : [];
+      return new Set(Array.isArray(parsed) ? parsed.map(String) : []);
+    } catch {
+      return new Set();
+    }
+  },
+
+  markAllAsSeen() {
+    const seen = this.getSeenIds();
+    this.history.forEach((item) => {
+      if (item?.id !== undefined && item?.id !== null) {
+        seen.add(String(item.id));
+      }
+    });
+    const trimmed = Array.from(seen).slice(-100);
+    try {
+      window.localStorage.setItem('ardata_seen_notif_ids', JSON.stringify(trimmed));
+    } catch {
+      // ignore storage errors
+    }
+    this.unreadCount = 0;
+  },
+
+  recomputeUnread() {
+    if (this.isOpen) {
+      this.markAllAsSeen();
+      return;
+    }
+    const seen = this.getSeenIds();
+    this.unreadCount = this.history.filter(
+      (item) => item?.id !== undefined && item?.id !== null && !seen.has(String(item.id))
+    ).length;
+  },
+
   init() {
     const serverItems = Array.isArray(config.serverNotifications)
       ? config.serverNotifications
@@ -157,6 +213,7 @@ Alpine.data('notificationDock', (config = {}) => ({
     }
 
     this.history = [...localItems, ...serverItems].slice(0, 15);
+    this.recomputeUnread();
 
     try {
       const rawNotice = window.sessionStorage.getItem('ardata_auto_refresh_notice');
@@ -214,9 +271,7 @@ Alpine.data('notificationDock', (config = {}) => ({
       // ignore storage errors
     }
 
-    if (!this.isOpen) {
-      this.unreadCount += 1;
-    }
+    this.recomputeUnread();
 
     this.pulseBubble = true;
     window.setTimeout(() => {
@@ -237,8 +292,162 @@ Alpine.data('notificationDock', (config = {}) => ({
   togglePanel() {
     this.isOpen = !this.isOpen;
     if (this.isOpen) {
-      this.unreadCount = 0;
+      this.markAllAsSeen();
       this.activeToast = null;
+    }
+  },
+}));
+
+Alpine.data('dashboardOverview', (config = {}) => ({
+  bars: Array.isArray(config.bars) ? config.bars : [],
+  targets: config.targets && typeof config.targets === 'object' ? config.targets : {},
+  selectedBarKey: null,
+  selectedTargetKey: null,
+  aiAnalyzingId: null,
+  aiCache: {},
+
+  get maxBarValue() {
+    const counts = this.bars.map((bar) => Number(bar.count || 0));
+    return Math.max(1, ...counts);
+  },
+
+  get selectedBar() {
+    if (!this.selectedBarKey) return null;
+    return this.bars.find((bar) => bar.key === this.selectedBarKey) || null;
+  },
+
+  get selectedTargets() {
+    if (!this.selectedBarKey) return [];
+    const list = this.targets[this.selectedBarKey];
+    return Array.isArray(list) ? list : [];
+  },
+
+  get selectedTarget() {
+    const list = this.selectedTargets;
+    if (list.length === 0) return null;
+    if (this.selectedTargetKey) {
+      const match = list.find((item) => item.key === this.selectedTargetKey);
+      if (match) return match;
+    }
+    return list[0];
+  },
+
+  get resolvedAiSummary() {
+    const target = this.selectedTarget;
+    if (!target) return null;
+    if (target.error_log_id && this.aiCache[target.error_log_id]) {
+      return this.aiCache[target.error_log_id];
+    }
+    return target.ai_summary || null;
+  },
+
+  get hasRealAiSummary() {
+    return Boolean(this.resolvedAiSummary);
+  },
+
+  get currentAiText() {
+    if (!this.selectedBar) {
+      const problemBar = this.bars.find((b) => b.key === 'problem_websites');
+      const vpsWarnBar = this.bars.find((b) => b.key === 'warning_vps');
+      const problemTargets = problemBar?.targets || [];
+      const vpsWarnTargets = vpsWarnBar?.targets || [];
+
+      if (problemTargets.length > 0 || vpsWarnTargets.length > 0) {
+        const lines = [];
+        if (problemTargets.length > 0) {
+          lines.push(`Website Bermasalah (${problemTargets.length}):`);
+          problemTargets.slice(0, 3).forEach((t) => {
+            lines.push(`• ${t.name} (${t.status_label || 'Bermasalah'}) — ${t.ai_summary || t.problem_summary || 'Perlu pengecekan segera'}`);
+          });
+        }
+        if (vpsWarnTargets.length > 0) {
+          lines.push(`Server VPS Perlu Perhatian (${vpsWarnTargets.length}):`);
+          vpsWarnTargets.slice(0, 3).forEach((t) => {
+            lines.push(`• ${t.name} (${t.status_label || 'Peringatan'}) — ${t.ai_summary || t.problem_summary || 'Penggunaan resource melewati ambang batas'}`);
+          });
+        }
+        lines.push('Klik batang diagram di sebelah kiri untuk detail lengkap & analisa ulang AI.');
+        return lines.join('\n');
+      }
+      return 'Semua website dan server VPS dalam kondisi normal. Klik salah satu batang diagram di sebelah kiri untuk melihat detail target.';
+    }
+
+    const target = this.selectedTarget;
+    if (!target) {
+      if (this.selectedBar.key === 'problem_websites') {
+        return 'Tidak ada website bermasalah saat ini. Pertahankan jadwal pengecekan otomatis dan pastikan integrasi notifikasi WhatsApp aktif.';
+      }
+      if (this.selectedBar.key === 'warning_vps') {
+        return 'Seluruh server VPS berada di bawah ambang batas peringatan atau belum ada server VPS terdaftar.';
+      }
+      return 'Belum ada target terdaftar pada kategori ini. Tambahkan target pemantauan untuk mulai menerima rekomendasi AI.';
+    }
+
+    return this.resolvedAiSummary || target.fallback_ai_advice || '';
+  },
+
+  barHeightPercent(count) {
+    const num = Number(count || 0);
+    if (num <= 0) return 0;
+    return Math.max(3, Math.round((num / this.axisMax) * 1000) / 10);
+  },
+
+  get axisStep() {
+    const max = Math.max(0, ...this.bars.map((bar) => Number(bar.count || 0)));
+    return Math.max(1, Math.ceil(max / 4));
+  },
+
+  get axisMax() {
+    return this.axisStep * 4;
+  },
+
+  get axisTicks() {
+    return [4, 3, 2, 1, 0].map((i) => i * this.axisStep);
+  },
+
+  selectBar(key) {
+    this.selectedBarKey = key;
+    const list = Array.isArray(this.targets[key]) ? this.targets[key] : [];
+    this.selectedTargetKey = list.length > 0 ? list[0].key : null;
+  },
+
+  selectTarget(target) {
+    this.selectedTargetKey = target?.key || null;
+  },
+
+  async analyzeSelectedTarget() {
+    const target = this.selectedTarget;
+    if (!target?.error_log_id || this.aiAnalyzingId) return;
+
+    this.aiAnalyzingId = target.error_log_id;
+    try {
+      const result = await requestIncidentAiAnalysis({
+        id: target.error_log_id,
+        ai_summary: this.resolvedAiSummary,
+      });
+
+      if (result?.data?.log?.ai_summary) {
+        this.aiCache[target.error_log_id] = result.data.log.ai_summary;
+      }
+
+      window.dispatchEvent(
+        new CustomEvent('notify', {
+          detail: {
+            message:
+              result?.data?.message ||
+              (result?.ok ? 'Analisa AI selesai.' : 'Gagal menjalankan analisa AI.'),
+            type: result?.ok ? 'success' : 'error',
+          },
+        })
+      );
+    } catch {
+      window.dispatchEvent(
+        new CustomEvent('notify', {
+          detail: { message: 'Gagal menghubungi server untuk analisa AI.', type: 'error' },
+        })
+      );
+    } finally {
+      this.aiAnalyzingId = null;
     }
   },
 }));
@@ -249,7 +458,7 @@ Alpine.data('websitePage', (config = {}) => ({
   editId: config.editId || null,
   storeUrl: config.storeUrl || '/websites',
   name: config.old?.name || '',
-  techStack: config.old?.tech_stack || 'React + Laravel',
+  techStack: config.old?.tech_stack ?? '',
   url: config.old?.url || '',
   checkCategory: config.old?.check_category || 'live_and_system',
   loginEndpointUrl: config.old?.login_endpoint_url || '',
@@ -279,7 +488,7 @@ Alpine.data('websitePage', (config = {}) => ({
     this.isEdit = false;
     this.editId = null;
     this.name = '';
-    this.techStack = 'React + Laravel';
+    this.techStack = '';
     this.url = '';
     this.checkCategory = 'live_and_system';
     this.loginEndpointUrl = '';
@@ -296,7 +505,7 @@ Alpine.data('websitePage', (config = {}) => ({
     this.isEdit = true;
     this.editId = website.id;
     this.name = website.name || '';
-    this.techStack = website.tech_stack || 'React + Laravel';
+    this.techStack = website.tech_stack || '';
     this.url = website.url || '';
     this.checkCategory = website.check_category || 'live_only';
     this.loginEndpointUrl = website.login_endpoint_url || '';
@@ -357,10 +566,229 @@ Alpine.data('vpsPage', (config = {}) => ({
   deleteTarget: null,
   isDeleting: false,
 
+  telemetryMap: config.telemetry && typeof config.telemetry === 'object' ? config.telemetry : {},
+  selectedVpsId: config.initialInspectId ? String(config.initialInspectId) : '',
+  hoveredPointIndex: null,
+
+  get selectedTelemetry() {
+    if (!this.selectedVpsId) return null;
+    return this.telemetryMap[String(this.selectedVpsId)] || null;
+  },
+
   get formAction() {
     return this.isEdit && this.editId
       ? `${this.storeUrl}/${this.editId}`
       : this.storeUrl;
+  },
+
+  openCurveDetail(serverId) {
+    if (!serverId) return;
+    this.selectedVpsId = String(serverId);
+    this.hoveredPointIndex = null;
+    this.$nextTick(() => {
+      document
+        .getElementById('vps-telemetry-panel')
+        ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  },
+
+  closeCurveDetail() {
+    this.selectedVpsId = '';
+    this.hoveredPointIndex = null;
+  },
+
+  metricTone(value, threshold = 85) {
+    const val = Number(value || 0);
+    const limit = Math.max(1, Number(threshold || 85));
+    const warnLimit = Math.max(0, limit - 10);
+    if (val >= limit) return 'tone-danger';
+    if (val >= warnLimit) return 'tone-warn';
+    return 'tone-ok';
+  },
+
+  metricStatusLabel(value, threshold = 85) {
+    const val = Number(value || 0);
+    const limit = Math.max(1, Number(threshold || 85));
+    const warnLimit = Math.max(0, limit - 10);
+    if (val >= 95 && val >= limit) return 'Kritis / Penuh';
+    if (val >= limit) return 'Melewati Ambang';
+    if (val >= warnLimit) return 'Mendekati Ambang';
+    return 'Normal';
+  },
+
+  formatPercent(value) {
+    const num = Math.round(Number(value || 0) * 10) / 10;
+    return `${num.toLocaleString('id-ID', {
+      minimumFractionDigits: Number.isInteger(num) ? 0 : 1,
+      maximumFractionDigits: 1,
+    })}%`;
+  },
+
+  formatStorageGb(gb) {
+    const num = Number(gb);
+    if (!Number.isFinite(num) || num < 0) return '—';
+    if (num > 0 && num < 1) {
+      const mb = Math.round(num * 1024);
+      return `${mb.toLocaleString('id-ID')} MB`;
+    }
+    if (num >= 1024) {
+      const tb = Math.round((num / 1024) * 100) / 100;
+      const decimals = Number.isInteger(tb) ? 0 : (Math.round(tb * 10) / 10 === tb ? 1 : 2);
+      return `${tb.toLocaleString('id-ID', { minimumFractionDigits: decimals, maximumFractionDigits: decimals })} TB`;
+    }
+    const rounded = Math.round(num * 100) / 100;
+    const decimals = Number.isInteger(rounded) ? 0 : (Math.round(rounded * 10) / 10 === rounded ? 1 : 2);
+    return `${rounded.toLocaleString('id-ID', { minimumFractionDigits: decimals, maximumFractionDigits: decimals })} GB`;
+  },
+
+  formatMetricPoint(percent, totalGb) {
+    const cap = Number(totalGb || 0);
+    if (cap > 0) {
+      const clamped = Math.max(0, Math.min(100, Number(percent || 0)));
+      return this.formatStorageGb((clamped / 100) * cap);
+    }
+    return this.formatPercent(percent);
+  },
+
+  formatMetricUsedOfTotal(percent, totalGb, usedGb = null) {
+    const cap = Number(totalGb || 0);
+    if (cap > 0) {
+      const clamped = Math.max(0, Math.min(100, Number(percent || 0)));
+      const resolvedUsed =
+        usedGb !== null && usedGb !== undefined && Number.isFinite(Number(usedGb))
+          ? Math.max(0, Number(usedGb))
+          : (clamped / 100) * cap;
+      return `${this.formatStorageGb(resolvedUsed)} / ${this.formatStorageGb(cap)}`;
+    }
+    return this.formatPercent(percent);
+  },
+
+  formatRamUsedOfTotal(percent, totalGb, usedGb = null) {
+    const pctText = this.formatPercent(percent);
+    const cap = Number(totalGb || 0);
+    if (cap > 0) {
+      const clamped = Math.max(0, Math.min(100, Number(percent || 0)));
+      const resolvedUsed =
+        usedGb !== null && usedGb !== undefined && Number.isFinite(Number(usedGb))
+          ? Math.max(0, Number(usedGb))
+          : (clamped / 100) * cap;
+      return `${pctText} (${this.formatStorageGb(resolvedUsed)} / ${this.formatStorageGb(cap)})`;
+    }
+    return pctText;
+  },
+
+  formatMetricRemaining(percent, totalGb, threshold = 85, freeGb = null) {
+    const cap = Number(totalGb || 0);
+    if (cap > 0) {
+      const clamped = Math.max(0, Math.min(100, Number(percent || 0)));
+      const remGb =
+        freeGb !== null && freeGb !== undefined && Number.isFinite(Number(freeGb))
+          ? Math.max(0, Number(freeGb))
+          : ((100 - clamped) / 100) * cap;
+      return `Sisa ${this.formatStorageGb(remGb)} • Ambang ${threshold}%`;
+    }
+    return `Ambang batas: ${threshold}%`;
+  },
+
+  formatAxisTick(pct, totalGb) {
+    const cap = Number(totalGb || 0);
+    if (cap > 0) {
+      if (pct <= 0) return '0';
+      return this.formatStorageGb((pct / 100) * cap);
+    }
+    return `${pct}%`;
+  },
+
+  buildCurveGeometry(series, key, threshold = 85) {
+    const left = 56;
+    const right = 16;
+    const top = 16;
+    const bottom = 26;
+    const width = 600;
+    const height = 176;
+    const plotW = width - left - right;
+    const plotH = height - top - bottom;
+    const baseY = top + plotH;
+
+    const clamp = (val, min, max) => Math.max(min, Math.min(max, val));
+    const thrVal = clamp(Number(threshold || 85), 0, 100);
+    const thresholdY = Number((top + plotH - (thrVal / 100) * plotH).toFixed(1));
+
+    if (!Array.isArray(series) || series.length === 0) {
+      return {
+        points: [],
+        linePath: '',
+        areaPath: '',
+        thresholdY,
+        minVal: 0,
+        maxVal: 0,
+        avgVal: 0,
+      };
+    }
+
+    const values = series.map((item) => clamp(Number(item?.[key] ?? 0), 0, 100));
+    const minVal = Math.min(...values);
+    const maxVal = Math.max(...values);
+    const avgVal = values.reduce((sum, v) => sum + v, 0) / values.length;
+
+    const points = series.map((item, idx) => {
+      const val = values[idx];
+      const x =
+        series.length === 1
+          ? left + plotW / 2
+          : left + (idx / (series.length - 1)) * plotW;
+      const y = top + plotH - (val / 100) * plotH;
+
+      return {
+        idx,
+        x: Number(x.toFixed(1)),
+        y: Number(y.toFixed(1)),
+        val,
+        timeLabel: item.time_label || '-',
+        fullTime: item.full_time || '-',
+      };
+    });
+
+    if (points.length === 1) {
+      return {
+        points,
+        linePath: '',
+        areaPath: '',
+        thresholdY,
+        minVal,
+        maxVal,
+        avgVal,
+      };
+    }
+
+    let linePath = `M ${points[0].x} ${points[0].y}`;
+    for (let i = 0; i < points.length - 1; i += 1) {
+      const p0 = points[Math.max(0, i - 1)];
+      const p1 = points[i];
+      const p2 = points[i + 1];
+      const p3 = points[Math.min(points.length - 1, i + 2)];
+
+      const cp1x = Number((p1.x + (p2.x - p0.x) / 6).toFixed(1));
+      const cp1y = Number(clamp(p1.y + (p2.y - p0.y) / 6, top, baseY).toFixed(1));
+      const cp2x = Number((p2.x - (p3.x - p1.x) / 6).toFixed(1));
+      const cp2y = Number(clamp(p2.y - (p3.y - p1.y) / 6, top, baseY).toFixed(1));
+
+      linePath += ` C ${cp1x} ${cp1y}, ${cp2x} ${cp2y}, ${p2.x} ${p2.y}`;
+    }
+
+    const first = points[0];
+    const last = points[points.length - 1];
+    const areaPath = `${linePath} L ${last.x} ${baseY} L ${first.x} ${baseY} Z`;
+
+    return {
+      points,
+      linePath,
+      areaPath,
+      thresholdY,
+      minVal,
+      maxVal,
+      avgVal,
+    };
   },
 
   openCreate() {

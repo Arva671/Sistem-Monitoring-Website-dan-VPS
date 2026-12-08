@@ -41,9 +41,9 @@
             aria-hidden="true"
         ></div>
 
-        <aside class="sidebar" :class="mobileNavOpen ? 'is-open' : ''">
+        <aside class="sidebar" :class="{ 'is-open': mobileNavOpen, 'is-collapsed': sidebarCollapsed }">
             <div class="sidebar-brand-row">
-                <a class="brand" href="{{ route('dashboard') }}" @click="mobileNavOpen = false">
+                <a class="brand" href="{{ route('dashboard') }}" title="Ardata Monitor" @click="mobileNavOpen = false">
                     <span class="brand-symbol">
                         <x-ardata-logo :width="34" :height="32" />
                     </span>
@@ -52,6 +52,32 @@
                         <small>PT Ardata Media</small>
                     </span>
                 </a>
+                <button
+                    type="button"
+                    class="icon-button sidebar-collapse-btn"
+                    :aria-label="sidebarCollapsed ? 'Perluas menu samping' : 'Kecilkan menu samping'"
+                    :title="sidebarCollapsed ? 'Perluas sidebar' : 'Kecilkan sidebar'"
+                    :aria-expanded="sidebarCollapsed ? 'false' : 'true'"
+                    @click="toggleSidebar()"
+                >
+                    <svg
+                        aria-hidden="true"
+                        class="icon"
+                        width="16"
+                        height="16"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="1.85"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        :style="sidebarCollapsed ? 'transform: rotate(180deg); transition: transform 180ms ease;' : 'transition: transform 180ms ease;'"
+                    >
+                        <rect x="3.5" y="4" width="17" height="16" rx="2.2"></rect>
+                        <path d="M9.5 4v16"></path>
+                        <path d="m15.5 9-3 3 3 3"></path>
+                    </svg>
+                </button>
                 <button
                     type="button"
                     class="icon-button sidebar-close-btn"
@@ -69,6 +95,7 @@
 
                 <a
                     href="{{ route('dashboard') }}"
+                    title="Dashboard Overview"
                     @if(request()->routeIs('dashboard')) aria-current="page" @endif
                 >
                     <svg aria-hidden="true" class="icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
@@ -79,7 +106,7 @@
                     </svg>
                     <span>Dashboard Overview</span>
                     @if(request()->routeIs('dashboard'))
-                        <svg aria-hidden="true" class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                        <svg aria-hidden="true" class="icon nav-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
                             <path d="m9 6.5 5.5 5.5L9 17.5"></path>
                         </svg>
                     @endif
@@ -87,6 +114,7 @@
 
                 <a
                     href="{{ route('websites.index') }}"
+                    title="Manajemen Website"
                     @if(request()->routeIs('websites.*')) aria-current="page" @endif
                 >
                     <svg aria-hidden="true" class="icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
@@ -95,7 +123,7 @@
                     </svg>
                     <span>Manajemen Website</span>
                     @if(request()->routeIs('websites.*'))
-                        <svg aria-hidden="true" class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                        <svg aria-hidden="true" class="icon nav-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
                             <path d="m9 6.5 5.5 5.5L9 17.5"></path>
                         </svg>
                     @endif
@@ -103,12 +131,13 @@
 
                 <a
                     href="{{ route('vps.index') }}"
+                    title="Server VPS"
                     @if(request()->routeIs('vps.*')) aria-current="page" @endif
                 >
                     <x-server-rack-icon :size="18" />
                     <span>Server VPS</span>
                     @if(request()->routeIs('vps.*'))
-                        <svg aria-hidden="true" class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                        <svg aria-hidden="true" class="icon nav-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
                             <path d="m9 6.5 5.5 5.5L9 17.5"></path>
                         </svg>
                     @endif
@@ -116,6 +145,7 @@
 
                 <a
                     href="{{ route('logs.index') }}"
+                    title="Log Error & Debug"
                     @if(request()->routeIs('logs.*')) aria-current="page" @endif
                 >
                     <svg aria-hidden="true" class="icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
@@ -124,7 +154,7 @@
                     </svg>
                     <span>Log Error &amp; Debug</span>
                     @if(request()->routeIs('logs.*'))
-                        <svg aria-hidden="true" class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                        <svg aria-hidden="true" class="icon nav-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
                             <path d="m9 6.5 5.5 5.5L9 17.5"></path>
                         </svg>
                     @endif
@@ -134,12 +164,13 @@
 
                 <a
                     href="{{ route('whatsapp.index') }}"
+                    title="Integrasi WhatsApp"
                     @if(request()->routeIs('whatsapp.*')) aria-current="page" @endif
                 >
                     <x-whatsapp-icon :size="18" />
                     <span>Integrasi WhatsApp</span>
                     @if(request()->routeIs('whatsapp.*'))
-                        <svg aria-hidden="true" class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                        <svg aria-hidden="true" class="icon nav-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
                             <path d="m9 6.5 5.5 5.5L9 17.5"></path>
                         </svg>
                     @endif
@@ -147,7 +178,7 @@
             </nav>
 
             <footer class="sidebar-footer">
-                <div class="monitor-status">
+                <div class="monitor-status" :title="'Pemantauan Otomatis Aktif • Terakhir cek: ' + lastCheckedWib">
                     <span class="status-dot"></span>
                     <div>
                         <strong>Pemantauan Otomatis Aktif</strong>
@@ -155,7 +186,7 @@
                     </div>
                 </div>
 
-                <div class="profile">
+                <div class="profile" title="Admin IT • PT Ardata Media">
                     <span class="initials" aria-hidden="true">AI</span>
                     <div>
                         <strong>Admin IT • PT Ardata Media</strong>

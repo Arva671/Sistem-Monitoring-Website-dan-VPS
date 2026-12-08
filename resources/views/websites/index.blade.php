@@ -22,7 +22,7 @@
         'storeUrl' => url('/websites'),
         'old' => [
             'name' => old('name', ''),
-            'tech_stack' => old('tech_stack', 'React + Laravel'),
+            'tech_stack' => old('tech_stack', ''),
             'url' => old('url', ''),
             'check_category' => old('check_category', 'live_and_system'),
             'login_endpoint_url' => old('login_endpoint_url', ''),
@@ -45,29 +45,33 @@
                 <p>Kelola target monitoring website dan pengecekan fungsi sistem secara dinamis</p>
             </div>
             <div class="header-actions" x-data="{ checkingAll: false }">
-                @if($meta['total'] > 0)
-                    <form method="POST" action="{{ route('websites.check-all') }}" @submit="checkingAll = true">
-                        @csrf
-                        <button
-                            type="submit"
-                            class="button button-outline"
-                            :disabled="checkingAll"
-                            :aria-busy="checkingAll ? 'true' : 'false'"
-                        >
-                            <svg aria-hidden="true" class="icon" :class="checkingAll ? 'spin-icon' : ''" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                                <path d="M19.5 10A7.7 7.7 0 0 0 6 6.5L4 9m0 0V4m0 5h5m-4.5 5A7.7 7.7 0 0 0 18 17.5l2-2.5m0 0v5m0-5h-5"></path>
-                            </svg>
-                            <span x-text="checkingAll ? 'Memeriksa...' : 'Cek Semua'">Cek Semua</span>
-                        </button>
-                    </form>
-                @endif
+                <x-auto-refresh-toggle />
 
-                <button type="button" class="button button-primary" @click="openCreate()">
-                    <svg aria-hidden="true" class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-                        <path d="M12 5v14M5 12h14"></path>
-                    </svg>
-                    Tambah Website
-                </button>
+                @if(auth()->user()?->isAdmin())
+                    @if($meta['total'] > 0)
+                        <form method="POST" action="{{ route('websites.check-all') }}" @submit="checkingAll = true">
+                            @csrf
+                            <button
+                                type="submit"
+                                class="button button-outline"
+                                :disabled="checkingAll"
+                                :aria-busy="checkingAll ? 'true' : 'false'"
+                            >
+                                <svg aria-hidden="true" class="icon" :class="checkingAll ? 'spin-icon' : ''" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                    <path d="M19.5 10A7.7 7.7 0 0 0 6 6.5L4 9m0 0V4m0 5h5m-4.5 5A7.7 7.7 0 0 0 18 17.5l2-2.5m0 0v5m0-5h-5"></path>
+                                </svg>
+                                <span x-text="checkingAll ? 'Memeriksa...' : 'Cek Semua'">Cek Semua</span>
+                            </button>
+                        </form>
+                    @endif
+
+                    <button type="button" class="button button-primary" @click="openCreate()">
+                        <svg aria-hidden="true" class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M12 5v14M5 12h14"></path>
+                        </svg>
+                        Tambah Website
+                    </button>
+                @endif
             </div>
         </header>
 
@@ -153,10 +157,30 @@
                         @forelse($websites as $website)
                             <tr>
                                 <td>
-                                    <strong>{{ $website['name'] }}</strong>
+                                    <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                                        <strong>{{ $website['name'] }}</strong>
+                                        @if(!empty($website['is_maintenance']))
+                                            <span class="badge tone-warn" title="Alert WhatsApp dibungkam sementara">Maintenance</span>
+                                        @endif
+                                    </div>
                                     <span class="cell-sub mono">{{ $website['domain'] }}</span>
+                                    @if($website['ssl_days_remaining'] !== null)
+                                        @php
+                                            $sslDays = (int) $website['ssl_days_remaining'];
+                                            $sslTone = $sslDays <= 7 ? 'tone-danger' : ($sslDays <= 14 ? 'tone-warn' : 'tone-ok');
+                                        @endphp
+                                        <span class="badge {{ $sslTone }}" style="margin-top: 4px; font-size: 11px;">
+                                            SSL: {{ $sslDays <= 0 ? 'Kedaluwarsa' : $sslDays . ' hari' }}
+                                        </span>
+                                    @endif
                                 </td>
-                                <td>{{ $website['tech_stack'] ?: '-' }}</td>
+                                <td>
+                                    @if(!empty($website['tech_stack']))
+                                        {{ $website['tech_stack'] }}
+                                    @else
+                                        <span class="badge tone-neutral">Auto-Detect</span>
+                                    @endif
+                                </td>
                                 <td>
                                     @if($website['check_category'] === 'live_and_system')
                                         <span class="badge tone-accent">Live + Fungsi Sistem</span>
@@ -213,24 +237,45 @@
                                 <td class="mono">{{ MonitorFormat::responseTime($website['response_time_ms']) }}</td>
                                 <td>
                                     <div class="table-actions" x-data="{ checkingRow: false }">
-                                        <form
-                                            method="POST"
-                                            action="{{ route('websites.check', $website['id']) }}"
-                                            @submit="checkingRow = true"
-                                        >
-                                            @csrf
-                                            <button
-                                                type="submit"
-                                                class="icon-button"
-                                                title="Cek Sekarang"
-                                                aria-label="Cek Sekarang"
-                                                :disabled="checkingRow"
+                                        @if(auth()->user()?->isAdmin())
+                                            <form
+                                                method="POST"
+                                                action="{{ route('websites.check', $website['id']) }}"
+                                                @submit="checkingRow = true"
                                             >
-                                                <svg aria-hidden="true" class="icon" :class="checkingRow ? 'spin-icon' : ''" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-                                                    <path d="M19.5 10A7.7 7.7 0 0 0 6 6.5L4 9m0 0V4m0 5h5m-4.5 5A7.7 7.7 0 0 0 18 17.5l2-2.5m0 0v5m0-5h-5"></path>
-                                                </svg>
-                                            </button>
-                                        </form>
+                                                @csrf
+                                                <button
+                                                    type="submit"
+                                                    class="icon-button"
+                                                    title="Cek Sekarang"
+                                                    aria-label="Cek Sekarang"
+                                                    :disabled="checkingRow"
+                                                >
+                                                    <svg aria-hidden="true" class="icon" :class="checkingRow ? 'spin-icon' : ''" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                                                        <path d="M19.5 10A7.7 7.7 0 0 0 6 6.5L4 9m0 0V4m0 5h5m-4.5 5A7.7 7.7 0 0 0 18 17.5l2-2.5m0 0v5m0-5h-5"></path>
+                                                    </svg>
+                                                </button>
+                                            </form>
+
+                                            <form
+                                                method="POST"
+                                                action="{{ route('websites.maintenance', $website['id']) }}"
+                                            >
+                                                @csrf
+                                                @method('PATCH')
+                                                <button
+                                                    type="submit"
+                                                    class="icon-button"
+                                                    style="{{ !empty($website['is_maintenance']) ? 'color: var(--warn); border-color: var(--warn);' : '' }}"
+                                                    title="{{ !empty($website['is_maintenance']) ? 'Nonaktifkan Mode Maintenance' : 'Aktifkan Mode Maintenance (Bungkam Alert WA)' }}"
+                                                    aria-label="Toggle Mode Maintenance"
+                                                >
+                                                    <svg aria-hidden="true" class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                                                        <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"></path>
+                                                    </svg>
+                                                </button>
+                                            </form>
+                                        @endif
 
                                         <button
                                             type="button"
@@ -245,29 +290,31 @@
                                             </svg>
                                         </button>
 
-                                        <button
-                                            type="button"
-                                            class="icon-button"
-                                            title="Edit"
-                                            aria-label="Edit"
-                                            @click="openEdit(@js($website))"
-                                        >
-                                            <svg aria-hidden="true" class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-                                                <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"></path>
-                                            </svg>
-                                        </button>
+                                        @if(auth()->user()?->isAdmin())
+                                            <button
+                                                type="button"
+                                                class="icon-button"
+                                                title="Edit"
+                                                aria-label="Edit"
+                                                @click="openEdit(@js($website))"
+                                            >
+                                                <svg aria-hidden="true" class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                                                    <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"></path>
+                                                </svg>
+                                            </button>
 
-                                        <button
-                                            type="button"
-                                            class="icon-button danger-hover"
-                                            title="Hapus"
-                                            aria-label="Hapus"
-                                            @click="openDelete(@js($website))"
-                                        >
-                                            <svg aria-hidden="true" class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-                                                <path d="M3 6h18m-2 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2m-6 5v6m4-6v6"></path>
-                                            </svg>
-                                        </button>
+                                            <button
+                                                type="button"
+                                                class="icon-button danger-hover"
+                                                title="Hapus"
+                                                aria-label="Hapus"
+                                                @click="openDelete(@js($website))"
+                                            >
+                                                <svg aria-hidden="true" class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                                                    <path d="M3 6h18m-2 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2m-6 5v6m4-6v6"></path>
+                                                </svg>
+                                            </button>
+                                        @endif
                                     </div>
                                 </td>
                             </tr>
@@ -389,6 +436,7 @@
                                 <span>Tech Stack</span>
                                 <span class="select-wrap">
                                     <select name="tech_stack" x-model="techStack">
+                                        <option value="">Auto-Detect / Tidak Tahu</option>
                                         @foreach($techStackOptions as $stack)
                                             <option value="{{ $stack }}">{{ $stack }}</option>
                                         @endforeach

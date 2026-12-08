@@ -22,6 +22,7 @@ class Website extends Model
         'dummy_password',
         'check_interval_minutes',
         'is_active',
+        'is_maintenance',
         'expected_keyword',
         'http_status',
         'live_status',
@@ -29,6 +30,8 @@ class Website extends Model
         'redirect_target_url',
         'login_status',
         'response_time_ms',
+        'ssl_expires_at',
+        'ssl_days_remaining',
         'consecutive_failures',
         'last_checked_at',
     ];
@@ -46,8 +49,11 @@ class Website extends Model
             'dummy_password' => SafeEncryptedString::class,
             'check_interval_minutes' => 'integer',
             'is_active' => 'boolean',
+            'is_maintenance' => 'boolean',
             'http_status' => 'integer',
             'response_time_ms' => 'integer',
+            'ssl_expires_at' => 'datetime',
+            'ssl_days_remaining' => 'integer',
             'consecutive_failures' => 'integer',
             'last_checked_at' => 'datetime',
         ];

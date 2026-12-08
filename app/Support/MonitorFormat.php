@@ -133,6 +133,65 @@ class MonitorFormat
         return number_format($num, 1, ',', '.');
     }
 
+    public static function storageGb(?float $gb): string
+    {
+        if ($gb === null || $gb < 0) {
+            return '—';
+        }
+
+        if ($gb > 0 && $gb < 1) {
+            $mb = round($gb * 1024, 0);
+
+            return number_format($mb, 0, ',', '.').' MB';
+        }
+
+        if ($gb >= 1024) {
+            $tb = round($gb / 1024, 2);
+            $decimals = floor($tb) == $tb ? 0 : (round($tb, 1) == $tb ? 1 : 2);
+
+            return number_format($tb, $decimals, ',', '.').' TB';
+        }
+
+        $rounded = round($gb, 2);
+        $decimals = floor($rounded) == $rounded ? 0 : (round($rounded, 1) == $rounded ? 1 : 2);
+
+        return number_format($rounded, $decimals, ',', '.').' GB';
+    }
+
+    public static function storageUsageLabel(float|int|null $percent, ?float $totalGb, ?float $usedGb = null, ?float $freeGb = null, bool $includeRemaining = false): string
+    {
+        $pct = max(0.0, min(100.0, (float) ($percent ?? 0)));
+
+        if ($totalGb === null || $totalGb <= 0) {
+            return self::percentageId($pct).'%';
+        }
+
+        $resolvedUsedGb = $usedGb !== null ? max(0.0, $usedGb) : ($pct / 100) * $totalGb;
+        $base = self::storageGb($resolvedUsedGb).' / '.self::storageGb($totalGb);
+
+        if (! $includeRemaining) {
+            return $base;
+        }
+
+        $resolvedFreeGb = $freeGb !== null ? max(0.0, $freeGb) : max(0.0, $totalGb - $resolvedUsedGb);
+
+        return sprintf('%s (sisa %s)', $base, self::storageGb($resolvedFreeGb));
+    }
+
+    public static function ramUsageLabel(float|int|null $percent, ?float $totalGb, ?float $usedGb = null): string
+    {
+        $pct = max(0.0, min(100.0, (float) ($percent ?? 0)));
+        $pctText = self::percentageId($pct).'%';
+
+        if ($totalGb === null || $totalGb <= 0) {
+            return $pctText;
+        }
+
+        $resolvedUsedGb = $usedGb !== null ? max(0.0, $usedGb) : ($pct / 100) * $totalGb;
+
+        return sprintf('%s (%s / %s)', $pctText, self::storageGb($resolvedUsedGb), self::storageGb($totalGb));
+    }
+
     /**
      * @return array{label: string, tone: string, isWarn: bool}
      */
@@ -178,15 +237,17 @@ class MonitorFormat
     public static function metricTone(float|int $value, int $threshold = 85): string
     {
         $val = (float) $value;
-        $critical = max(90, $threshold);
-        if ($val >= $critical) {
+        $limit = max(1, $threshold);
+        $warnLimit = max(0, $limit - 10);
+
+        if ($val >= $limit) {
             return 'tone-danger';
         }
-        if ($val >= $threshold) {
+        if ($val >= $warnLimit) {
             return 'tone-warn';
         }
 
-        return 'tone-accent';
+        return 'tone-ok';
     }
 
     /**

@@ -176,10 +176,11 @@
             </div>
 
             <div
+                class="debug-drawer-overlay"
                 x-show="selectedLog !== null"
                 x-cloak
                 x-transition.opacity.duration.150ms
-                style="display: flex;"
+                @click.self="closeDrawer()"
             >
                 @include('partials.debug-drawer', ['logVar' => 'selectedLog', 'closeCall' => 'closeDrawer()'])
             </div>

@@ -121,6 +121,8 @@ class WebsiteMonitorService
         $isHealthy = $liveStatus === 'online' && $loginStatus !== 'failed';
         $consecutiveFailures = $isHealthy ? 0 : ((int) $website->consecutive_failures + 1);
 
+        $sslInfo = $this->inspectSslCertificate($website->url);
+
         $updatePayload = [
             'http_status' => $httpStatus,
             'live_status' => $liveStatus,
@@ -128,6 +130,8 @@ class WebsiteMonitorService
             'redirect_target_url' => $redirectTargetUrl,
             'login_status' => $loginStatus,
             'response_time_ms' => $responseTimeMs,
+            'ssl_expires_at' => $sslInfo['expires_at'],
+            'ssl_days_remaining' => $sslInfo['days_remaining'],
             'consecutive_failures' => $consecutiveFailures,
             'last_checked_at' => now(),
         ];
@@ -160,6 +164,23 @@ class WebsiteMonitorService
             ],
             'checked_at' => now(),
         ]);
+
+        if ($sslInfo['days_remaining'] !== null && $sslInfo['days_remaining'] <= 14 && ! $website->is_maintenance) {
+            $this->incidentService->recordOrUpdateIncident('website', $website->id, $targetDisplay, [
+                'category' => 'ssl_expiring',
+                'http_code' => 'SSL',
+                'response_time_ms' => $responseTimeMs,
+                'technical_log' => sprintf(
+                    "Target: %s\nSertifikat SSL akan kedaluwarsa dalam %d hari (%s).",
+                    $website->url,
+                    $sslInfo['days_remaining'],
+                    $sslInfo['expires_at']?->format('Y-m-d H:i:s') ?? '-'
+                ),
+                'detail_summary' => $sslInfo['days_remaining'] <= 0
+                    ? 'Sertifikat SSL sudah kedaluwarsa!'
+                    : sprintf('Sertifikat SSL kedaluwarsa dalam %d hari', $sslInfo['days_remaining']),
+            ]);
+        }
 
         if ($isHealthy) {
             $this->incidentService->resolveTargetIncidents(
@@ -660,5 +681,71 @@ class WebsiteMonitorService
         $clean = trim(preg_replace('/\s+/', ' ', $message) ?? $message);
 
         return mb_strlen($clean) > 220 ? mb_substr($clean, 0, 217).'...' : $clean;
+    }
+
+    /**
+     * Inspect SSL certificate expiration for HTTPS URLs.
+     *
+     * @return array{expires_at: \Illuminate\Support\Carbon|null, days_remaining: int|null}
+     */
+    protected function inspectSslCertificate(string $url): array
+    {
+        $scheme = strtolower((string) parse_url($url, PHP_URL_SCHEME));
+        $host = parse_url($url, PHP_URL_HOST);
+
+        if ($scheme !== 'https' || ! is_string($host) || $host === '') {
+            return ['expires_at' => null, 'days_remaining' => null];
+        }
+
+        $port = (int) (parse_url($url, PHP_URL_PORT) ?: 443);
+
+        try {
+            $context = stream_context_create([
+                'ssl' => [
+                    'capture_peer_cert' => true,
+                    'verify_peer' => false,
+                    'verify_peer_name' => false,
+                    'SNI_enabled' => true,
+                ],
+            ]);
+
+            $client = @stream_socket_client(
+                sprintf('ssl://%s:%d', $host, $port),
+                $errno,
+                $errstr,
+                5,
+                STREAM_CLIENT_CONNECT,
+                $context
+            );
+
+            if (! is_resource($client)) {
+                return ['expires_at' => null, 'days_remaining' => null];
+            }
+
+            $params = stream_context_get_params($client);
+            fclose($client);
+
+            $cert = $params['options']['ssl']['peer_certificate'] ?? null;
+            if (! $cert) {
+                return ['expires_at' => null, 'days_remaining' => null];
+            }
+
+            $parsed = openssl_x509_parse($cert);
+            $validTo = $parsed['validTo_time_t'] ?? null;
+
+            if (! is_int($validTo)) {
+                return ['expires_at' => null, 'days_remaining' => null];
+            }
+
+            $expiresAt = \Illuminate\Support\Carbon::createFromTimestamp($validTo);
+            $daysRemaining = (int) now()->startOfDay()->diffInDays($expiresAt->copy()->startOfDay(), false);
+
+            return [
+                'expires_at' => $expiresAt,
+                'days_remaining' => $daysRemaining,
+            ];
+        } catch (Throwable) {
+            return ['expires_at' => null, 'days_remaining' => null];
+        }
     }
 }

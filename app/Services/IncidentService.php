@@ -2,7 +2,10 @@
 
 namespace App\Services;
 
+use App\Jobs\AnalyzeErrorLogJob;
 use App\Models\ErrorLog;
+use App\Models\VpsServer;
+use App\Models\Website;
 
 class IncidentService
 {
@@ -46,6 +49,11 @@ class IncidentService
             ->first();
 
         if ($existing) {
+            $previousLog = (string) ($existing->technical_log ?? '');
+            $previousHttpCode = (string) ($existing->http_code ?? '');
+            $nextLog = (string) ($attributes['technical_log'] ?? $existing->technical_log ?? '');
+            $nextHttpCode = (string) ($attributes['http_code'] ?? $existing->http_code ?? '');
+
             $existing->update([
                 'target_name' => $targetName,
                 'fingerprint' => $fingerprint,
@@ -58,11 +66,16 @@ class IncidentService
                 'last_occurred_at' => $now,
             ]);
 
-            if (empty($existing->ai_summary)) {
-                $this->aiDiagnosisService->analyzeIncident($existing);
+            $detailsChanged = $previousLog !== $nextLog || $previousHttpCode !== $nextHttpCode;
+            $isStale = $existing->ai_analyzed_at === null || $existing->ai_analyzed_at->lt($now->copy()->subMinutes(30));
+
+            if (empty($existing->ai_summary) || $detailsChanged || $isStale) {
+                AnalyzeErrorLogJob::dispatch($existing->id, true);
             }
 
-            $this->fonnteService->sendIncidentAlert($existing, $extraUsageSummary, respectCooldown: true);
+            if (! $this->isTargetInMaintenance($targetType, $targetId)) {
+                $this->fonnteService->sendIncidentAlert($existing, $extraUsageSummary, respectCooldown: true);
+            }
 
             return $existing->fresh();
         }
@@ -85,10 +98,25 @@ class IncidentService
             'last_occurred_at' => $now,
         ]);
 
-        $this->aiDiagnosisService->analyzeIncident($log);
-        $this->fonnteService->sendIncidentAlert($log, $extraUsageSummary, respectCooldown: false);
+        AnalyzeErrorLogJob::dispatch($log->id);
+        if (! $this->isTargetInMaintenance($targetType, $targetId)) {
+            $this->fonnteService->sendIncidentAlert($log, $extraUsageSummary, respectCooldown: false);
+        }
 
         return $log->fresh();
+    }
+
+    protected function isTargetInMaintenance(string $targetType, int $targetId): bool
+    {
+        if ($targetType === 'website') {
+            return (bool) Website::query()->whereKey($targetId)->value('is_maintenance');
+        }
+
+        if ($targetType === 'vps') {
+            return (bool) VpsServer::query()->whereKey($targetId)->value('is_maintenance');
+        }
+
+        return false;
     }
 
     /**

@@ -19,205 +19,291 @@
                 </span>
             </span>
 
-            <form method="POST" action="{{ route('websites.check-all') }}" @submit="checkingAll = true">
-                @csrf
-                <input type="hidden" name="include_vps" value="1" />
-                <button
-                    type="submit"
-                    class="button button-primary"
-                    :disabled="checkingAll"
-                    :aria-busy="checkingAll ? 'true' : 'false'"
-                >
-                    <svg aria-hidden="true" class="icon" :class="checkingAll ? 'spin-icon' : ''" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
-                        <path d="M19.5 10A7.7 7.7 0 0 0 6 6.5L4 9m0 0V4m0 5h5m-4.5 5A7.7 7.7 0 0 0 18 17.5l2-2.5m0 0v5m0-5h-5"></path>
-                    </svg>
-                    <span x-text="checkingAll ? 'Memeriksa...' : 'Cek Semua Sekarang'">Cek Semua Sekarang</span>
-                </button>
-            </form>
+            <x-auto-refresh-toggle />
+
+            @if(auth()->user()?->isAdmin())
+                <form method="POST" action="{{ route('websites.check-all') }}" @submit="checkingAll = true">
+                    @csrf
+                    <input type="hidden" name="include_vps" value="1" />
+                    <button
+                        type="submit"
+                        class="button button-primary"
+                        :disabled="checkingAll"
+                        :aria-busy="checkingAll ? 'true' : 'false'"
+                    >
+                        <svg aria-hidden="true" class="icon" :class="checkingAll ? 'spin-icon' : ''" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M19.5 10A7.7 7.7 0 0 0 6 6.5L4 9m0 0V4m0 5h5m-4.5 5A7.7 7.7 0 0 0 18 17.5l2-2.5m0 0v5m0-5h-5"></path>
+                        </svg>
+                        <span x-text="checkingAll ? 'Memeriksa...' : 'Cek Semua Sekarang'">Cek Semua Sekarang</span>
+                    </button>
+                </form>
+            @endif
         </div>
     </header>
 
     <div class="workspace-content dashboard-content">
-        <section aria-label="Ringkasan pemantauan">
-            <header class="section-header">
-                <div>
-                    <h2>Ringkasan Pemantauan</h2>
-                </div>
-                <div class="date-chip">
-                    <svg aria-hidden="true" class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-                        <rect x="4" y="5.5" width="16" height="15" rx="2"></rect>
-                        <path d="M8 3.5v4m8-4v4M4 10h16m-11 4h.01m3 0h.01m3 0h.01m-6 3h.01m3 0h.01"></path>
-                    </svg>
-                    <span class="mono">{{ MonitorFormat::dateChip() }}</span>
-                </div>
-            </header>
+        @php
+            $webTotal = (int) $kpis['total_websites'];
+            $onlinePctLabel = MonitorFormat::percentageId($kpis['online_percentage']) . '%';
+            $incidentTotal = (int) collect($donuts['incident'])->sum('count');
+        @endphp
 
-            <div class="kpi-grid">
-                <article class="panel kpi tone-accent">
-                    <div class="kpi-top">
-                        <span class="kpi-icon">
-                            <svg aria-hidden="true" class="icon" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-                                <circle cx="12" cy="12" r="8.5"></circle>
-                                <path d="M3.5 12h17M12 3.5a13 13 0 0 1 0 17 13 13 0 0 1 0-17Z"></path>
-                            </svg>
-                        </span>
-                        <h3>Total Website</h3>
-                    </div>
-                    <div class="kpi-value">{{ $kpis['total_websites'] }}</div>
-                    <p>Target aktif dipantau</p>
-                    <x-sparkline variant="total" :empty="$kpis['total_websites'] === 0" />
-                </article>
+        <section aria-label="Distribusi status pemantauan">
+            <div class="donut-grid">
+                <x-donut-chart
+                    title="Status Website"
+                    subtitle="Kondisi seluruh target website yang dipantau"
+                    :segments="$donuts['website']"
+                    :center-value="$webTotal > 0 ? $onlinePctLabel : '0'"
+                    :center-label="$webTotal > 0 ? 'Online' : 'Website'"
+                    aria-label="Diagram lingkaran status website: {{ $webTotal }} website terdaftar"
+                    :footer-text="$webTotal . ' website terdaftar'"
+                    :footer-href="route('websites.index')"
+                    footer-label="Kelola Website"
+                />
 
-                <article class="panel kpi tone-ok">
-                    <div class="kpi-top">
-                        <span class="kpi-icon">
-                            <svg aria-hidden="true" class="icon" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-                                <circle cx="12" cy="12" r="8.5"></circle>
-                                <path d="m8.5 12 2.3 2.3 4.7-4.8"></path>
-                            </svg>
-                        </span>
-                        <h3>Website Online</h3>
-                    </div>
-                    <div class="kpi-value">{{ $kpis['online_websites'] }}</div>
-                    <span class="badge {{ $kpis['total_websites'] > 0 ? 'tone-ok' : 'tone-neutral' }}">
-                        <span class="status-dot"></span>
-                        {{ MonitorFormat::percentageId($kpis['online_percentage']) }}% Normal
-                    </span>
-                    <x-sparkline variant="online" :empty="$kpis['online_websites'] === 0" />
-                </article>
+                <x-donut-chart
+                    title="Kesehatan Server VPS"
+                    subtitle="Status sumber daya CPU, RAM, dan Disk"
+                    :segments="$donuts['vps']"
+                    :center-value="(string) $kpis['total_vps']"
+                    center-label="Server"
+                    aria-label="Diagram lingkaran kesehatan server VPS: {{ $kpis['total_vps'] }} server terdaftar"
+                    :footer-text="$kpis['total_vps'] > 0 ? $kpis['total_vps'] . ' server aktif dipantau' : 'Belum ada server VPS terdaftar'"
+                    :footer-href="route('vps.index')"
+                    :footer-label="$kpis['total_vps'] > 0 ? 'Kelola Server VPS' : 'Daftarkan Server VPS'"
+                />
 
-                <article class="panel kpi tone-danger">
-                    <div class="kpi-top">
-                        <span class="kpi-icon">
-                            <svg aria-hidden="true" class="icon" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-                                <circle cx="12" cy="12" r="8.5"></circle>
-                                <path d="M12 7.8v4.7m0 3.7h.01"></path>
-                            </svg>
-                        </span>
-                        <h3>Website Bermasalah</h3>
-                    </div>
-                    <div class="kpi-value">{{ $kpis['problem_websites'] }}</div>
-                    <p>{{ MonitorFormat::problemBreakdown($kpis) }}</p>
-                    <x-sparkline variant="problem" :empty="$kpis['problem_websites'] === 0" />
-                </article>
-
-                <article class="panel kpi tone-warn">
-                    <div class="kpi-top">
-                        <span class="kpi-icon">
-                            <svg aria-hidden="true" class="icon" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-                                <path d="M10.5 4.9 3.2 17.6A1.6 1.6 0 0 0 4.6 20h14.8a1.6 1.6 0 0 0 1.4-2.4L13.5 4.9a1.7 1.7 0 0 0-3 0Z"></path>
-                                <path d="M12 9v4m0 3.5h.01"></path>
-                            </svg>
-                        </span>
-                        <h3>Server VPS Warning</h3>
-                    </div>
-                    <div class="kpi-value">{{ $kpis['warning_vps'] }}</div>
-                    <p>dari {{ $kpis['total_vps'] }} server aktif</p>
-                    <x-sparkline variant="vps" :empty="$kpis['total_vps'] === 0" />
-                </article>
+                <x-donut-chart
+                    title="Insiden Aktif per Kategori"
+                    subtitle="Gangguan yang belum ditandai selesai"
+                    :segments="$donuts['incident']"
+                    :center-value="(string) $incidentTotal"
+                    center-label="Insiden"
+                    aria-label="Diagram lingkaran insiden aktif: {{ $incidentTotal }} insiden belum selesai"
+                    :footer-text="$incidentTotal > 0 ? $incidentTotal . ' insiden perlu ditangani' : 'Tidak ada insiden aktif'"
+                    :footer-href="route('logs.index', ['status' => 'unresolved'])"
+                    footer-label="Lihat Log"
+                />
             </div>
         </section>
 
-        <section class="server-section">
-            <header class="section-header">
-                <div>
-                    <h2>Kesehatan Server VPS</h2>
-                    <p>Penggunaan sumber daya pada {{ $kpis['total_vps'] }} server aktif</p>
-                </div>
-                <a class="text-link" href="{{ route('vps.index') }}">
-                    Kelola Server VPS
-                    <svg aria-hidden="true" class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
-                        <path d="M4.5 12h14m-5-5 5 5-5 5"></path>
-                    </svg>
-                </a>
-            </header>
-
-            @if(count($vpsServers) === 0)
-                <div class="panel">
-                    <div class="empty-box">
-                        <span class="empty-icon">
-                            <x-server-rack-icon :size="19" />
+        <section aria-label="Ringkasan pemantauan">
+            <div class="dashboard-analytics-grid" x-data="dashboardOverview(@js($dashboardAnalytics))">
+                {{-- Kolom Kiri: Diagram Batang Interaktif --}}
+                <article class="panel chart-panel">
+                    <div class="chart-panel-head">
+                        <div>
+                            <h3>Statistik Target &amp; Status</h3>
+                            <p>Klik salah satu batang diagram untuk melihat detail target dan saran perbaikan.</p>
+                        </div>
+                        <span class="badge tone-neutral" x-show="selectedBar === null">
+                            Menunggu Pilihan
                         </span>
-                        <strong>Belum ada server VPS terdaftar</strong>
-                        <p>
-                            Daftarkan server VPS untuk mulai memantau penggunaan CPU, RAM, dan
-                            penyimpanan secara real-time.
-                        </p>
-                        <a href="{{ route('vps.index') }}" class="button button-outline" style="margin-top: 4px;">
-                            <svg aria-hidden="true" class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
-                                <path d="M12 5v14M5 12h14"></path>
-                            </svg>
-                            Daftarkan Server VPS
-                        </a>
+                        <span
+                            class="badge"
+                            :class="selectedBar ? 'tone-' + selectedBar.tone : 'tone-neutral'"
+                            x-show="selectedBar !== null"
+                            x-cloak
+                            x-text="selectedBar ? selectedBar.label : ''"
+                        ></span>
                     </div>
-                </div>
-            @else
-                <div class="server-grid">
-                    @foreach($vpsServers as $server)
-                        @php
-                            $statusMeta = MonitorFormat::vpsStatusMeta($server['status']);
-                            $cpuTone = MonitorFormat::metricTone($server['cpu_usage'], $server['threshold_percent']);
-                            $ramTone = MonitorFormat::metricTone($server['ram_usage'], $server['threshold_percent']);
-                            $diskTone = MonitorFormat::metricTone($server['disk_usage'], $server['threshold_percent']);
-                        @endphp
-                        <article class="panel server-card {{ $statusMeta['cardClass'] }}">
-                            <div class="server-heading">
-                                <span class="server-icon">
-                                    <x-server-rack-icon :size="18" />
-                                </span>
-                                <div class="server-name">
-                                    <h3>{{ $server['name'] }}</h3>
-                                    <span class="mono">{{ $server['ip_address'] }}</span>
-                                </div>
-                                <span class="badge {{ $statusMeta['tone'] }}">
-                                    <span class="status-dot"></span>
-                                    {{ $statusMeta['label'] }}
-                                </span>
-                            </div>
 
-                            <div class="server-metrics">
-                                <div class="server-metric {{ $cpuTone }}">
-                                    <div>
-                                        <span>CPU Usage</span>
-                                        <strong class="mono">{{ MonitorFormat::percentageId($server['cpu_usage']) }}%</strong>
-                                    </div>
-                                    <div class="progress-track" role="progressbar" aria-label="CPU Usage — {{ $server['name'] }}" aria-valuenow="{{ $server['cpu_usage'] }}" aria-valuemin="0" aria-valuemax="100">
-                                        <div class="progress-fill" style="width: {{ min(100, $server['cpu_usage']) }}%;"></div>
-                                    </div>
-                                </div>
-
-                                <div class="server-metric {{ $ramTone }}">
-                                    <div>
-                                        <span>RAM Usage</span>
-                                        <strong class="mono">{{ MonitorFormat::percentageId($server['ram_usage']) }}%</strong>
-                                    </div>
-                                    <div class="progress-track" role="progressbar" aria-label="RAM Usage — {{ $server['name'] }}" aria-valuenow="{{ $server['ram_usage'] }}" aria-valuemin="0" aria-valuemax="100">
-                                        <div class="progress-fill" style="width: {{ min(100, $server['ram_usage']) }}%;"></div>
-                                    </div>
-                                </div>
-
-                                <div class="server-metric {{ $diskTone }}">
-                                    <div>
-                                        <span>Disk Storage</span>
-                                        <strong class="mono">{{ MonitorFormat::percentageId($server['disk_usage']) }}%</strong>
-                                    </div>
-                                    <div class="progress-track" role="progressbar" aria-label="Disk Storage — {{ $server['name'] }}" aria-valuenow="{{ $server['disk_usage'] }}" aria-valuemin="0" aria-valuemax="100">
-                                        <div class="progress-fill" style="width: {{ min(100, $server['disk_usage']) }}%;"></div>
-                                    </div>
+                    <div class="bar-chart" role="group" aria-label="Diagram batang ringkasan pemantauan">
+                        <div class="bar-plot">
+                            <div class="bar-yaxis" aria-hidden="true">
+                                <div class="bar-yaxis-inner">
+                                    <template x-for="tick in axisTicks" :key="'y' + tick">
+                                        <span x-text="tick"></span>
+                                    </template>
                                 </div>
                             </div>
 
-                            <div class="uptime">
-                                <svg aria-hidden="true" class="icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-                                    <circle cx="12" cy="12" r="8.5"></circle>
-                                    <path d="M12 7.5V12l2.8 1.8"></path>
+                            <div class="bar-plot-area">
+                                <div class="bar-gridlines" aria-hidden="true">
+                                    <template x-for="tick in axisTicks" :key="'g' + tick">
+                                        <span></span>
+                                    </template>
+                                </div>
+
+                                <div class="bar-columns">
+                                    <template x-for="bar in bars" :key="bar.key">
+                                        <button
+                                            type="button"
+                                            class="bar-col"
+                                            :class="{
+                                                'is-selected': selectedBarKey === bar.key,
+                                                'is-dimmed': selectedBarKey !== null && selectedBarKey !== bar.key
+                                            }"
+                                            :aria-pressed="selectedBarKey === bar.key ? 'true' : 'false'"
+                                            :aria-label="bar.label + ': ' + bar.count"
+                                            :title="bar.label + ': ' + bar.count"
+                                            @click="selectBar(bar.key)"
+                                        >
+                                            <span
+                                                class="bar-shape"
+                                                :class="Number(bar.count) === 0 ? 'is-zero' : ''"
+                                                :style="'height: ' + barHeightPercent(bar.count) + '%; --bar-color: ' + bar.color + '; --bar-soft: ' + bar.color_soft + ';'"
+                                            >
+                                                <span class="bar-value" x-text="bar.count"></span>
+                                            </span>
+                                        </button>
+                                    </template>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="bar-xlabels">
+                            <template x-for="bar in bars" :key="'x' + bar.key">
+                                <button
+                                    type="button"
+                                    class="bar-xlabel"
+                                    :class="selectedBarKey === bar.key ? 'is-selected' : ''"
+                                    :style="'--label-color: ' + bar.color"
+                                    :title="bar.label + ' — ' + bar.subtitle"
+                                    @click="selectBar(bar.key)"
+                                >
+                                    <strong x-text="bar.label"></strong>
+                                    <small x-text="bar.subtitle"></small>
+                                </button>
+                            </template>
+                        </div>
+                    </div>
+
+                    <footer class="chart-panel-foot">
+                        <span>
+                            <svg aria-hidden="true" class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                <circle cx="12" cy="12" r="9"></circle>
+                                <path d="M12 10v6m0-9h.01"></path>
+                            </svg>
+                            Klik batang atau label kategori untuk menampilkan detail target dan saran AI.
+                        </span>
+                    </footer>
+                </article>
+
+                {{-- Kolom Kanan: Detail Masalah (Atas) & Saran AI (Bawah) --}}
+                <div class="analytics-detail-stack">
+                    <article class="panel problem-detail-card">
+                        <header class="detail-card-head">
+                            <div>
+                                <h3>Detail Masalah &amp; Target</h3>
+                                <p x-text="selectedBar ? (selectedBar.label + ' • ' + selectedTargets.length + ' target ditemukan') : 'Klik diagram batang di sebelah kiri untuk melihat detail.'"></p>
+                            </div>
+                            <span
+                                class="badge mono"
+                                :class="selectedBar ? 'tone-' + selectedBar.tone : 'tone-neutral'"
+                                x-text="selectedBar ? selectedTargets.length + ' Target' : 'Belum Dipilih'"
+                            >Belum Dipilih</span>
+                        </header>
+
+                        <template x-if="selectedBar === null">
+                            <div class="analytics-prompt-box">
+                                <span class="empty-icon">
+                                    <svg aria-hidden="true" class="icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                        <path d="M4 20h16"></path>
+                                        <rect x="5" y="10" width="3.5" height="7" rx="1"></rect>
+                                        <rect x="10.25" y="6" width="3.5" height="11" rx="1"></rect>
+                                        <rect x="15.5" y="12" width="3.5" height="5" rx="1"></rect>
+                                    </svg>
+                                </span>
+                                <strong>Pilih Batang Diagram Terlebih Dahulu</strong>
+                                <p>
+                                    Klik salah satu batang diagram di sebelah kiri (misalnya
+                                    <em>Website Bermasalah</em> atau <em>Server VPS Warning</em>) untuk
+                                    menampilkan daftar target dalam bentuk bubble dan penjelasan masalahnya.
+                                </p>
+                            </div>
+                        </template>
+
+                        <template x-if="selectedBar !== null && selectedTargets.length === 0">
+                            <div class="analytics-prompt-box">
+                                <span class="empty-icon">
+                                    <svg aria-hidden="true" class="icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                        <circle cx="12" cy="12" r="8.5"></circle>
+                                        <path d="m8.5 12 2.3 2.3 4.7-4.8"></path>
+                                    </svg>
+                                </span>
+                                <strong x-text="'Belum ada data pada ' + selectedBar.label"></strong>
+                                <p>
+                                    Saat ini tidak terdapat target pada kategori ini. Tambahkan target
+                                    monitoring atau jalankan pengecekan ulang untuk memperbarui data.
+                                </p>
+                            </div>
+                        </template>
+
+                        <template x-if="selectedBar !== null && selectedTargets.length > 0">
+                            <div class="target-detail-wrap">
+                                <div class="target-bubble-list" role="list" aria-label="Daftar target">
+                                    <template x-for="item in selectedTargets" :key="item.key">
+                                        <button
+                                            type="button"
+                                            class="target-bubble"
+                                            :class="[item.status_tone, selectedTarget && selectedTarget.key === item.key ? 'is-active' : '']"
+                                            @click="selectTarget(item)"
+                                        >
+                                            <span class="status-dot"></span>
+                                            <span x-text="item.name"></span>
+                                        </button>
+                                    </template>
+                                </div>
+
+                                <template x-if="selectedTarget !== null">
+                                    <div class="target-reason-box">
+                                        <div class="target-reason-top">
+                                            <div>
+                                                <strong x-text="selectedTarget.name"></strong>
+                                                <span class="mono" x-text="selectedTarget.subtitle"></span>
+                                            </div>
+                                            <span class="badge" :class="selectedTarget.status_tone" x-text="selectedTarget.status_label"></span>
+                                        </div>
+                                        <p x-text="selectedTarget.problem_reason"></p>
+                                        <div class="target-reason-actions">
+                                            <a :href="selectedTarget.detail_url" class="text-link">
+                                                <span x-text="selectedTarget.detail_cta"></span>
+                                                <svg aria-hidden="true" class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+                                                    <path d="M4.5 12h14m-5-5 5 5-5 5"></path>
+                                                </svg>
+                                            </a>
+                                        </div>
+                                    </div>
+                                </template>
+                            </div>
+                        </template>
+                    </article>
+
+                    <article class="panel ai-suggestion-card">
+                        <header class="ai-diagnosis-header">
+                            <div class="ai-diagnosis-title">
+                                <svg aria-hidden="true" class="icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                    <path d="M12 3l1.9 4.8L19 9.7l-5.1 1.9L12 16.5l-1.9-4.9L5 9.7l5.1-1.9L12 3z"></path>
+                                    <path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15z"></path>
                                 </svg>
-                                <span>{{ $server['uptime'] ? 'Uptime ' . $server['uptime'] : 'Menunggu pengecekan agent' }}</span>
+                                <div>
+                                    <h4>Saran AI</h4>
+                                    <span x-text="selectedTarget ? ('Rekomendasi untuk ' + selectedTarget.name + (hasRealAiSummary ? ' • Hasil Analisa AI' : ' • Panduan Penanganan')) : 'Rekomendasi tindakan website & resource VPS'"></span>
+                                </div>
                             </div>
-                        </article>
-                    @endforeach
+                            <button
+                                type="button"
+                                class="ai-action-button"
+                                x-show="selectedTarget && selectedTarget.error_log_id"
+                                x-cloak
+                                :disabled="Boolean(aiAnalyzingId)"
+                                @click="analyzeSelectedTarget()"
+                            >
+                                <svg aria-hidden="true" class="icon" :class="aiAnalyzingId ? 'spin-icon' : ''" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+                                    <path d="M19.5 10A7.7 7.7 0 0 0 6 6.5L4 9m0 0V4m0 5h5m-4.5 5A7.7 7.7 0 0 0 18 17.5l2-2.5m0 0v5m0-5h-5"></path>
+                                </svg>
+                                <span x-text="aiAnalyzingId ? 'Menganalisa...' : (hasRealAiSummary ? 'Analisa Ulang' : 'Analisa dengan AI')"></span>
+                            </button>
+                        </header>
+
+                        <div class="ai-suggestion-body">
+                            <p x-text="currentAiText"></p>
+                        </div>
+                    </article>
                 </div>
-            @endif
+            </div>
         </section>
 
         <section class="panel incident-panel">

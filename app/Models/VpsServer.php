@@ -2,7 +2,9 @@
 
 namespace App\Models;
 
+use App\Casts\SafeEncryptedString;
 use App\Models\Concerns\HasMonitoringSchedule;
+use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
@@ -16,9 +18,17 @@ class VpsServer extends Model
         'name',
         'ip_address',
         'agent_endpoint_url',
+        'agent_token',
         'threshold_percent',
+        'ram_total_gb',
+        'ram_used_gb',
+        'ram_free_gb',
+        'disk_total_gb',
+        'disk_used_gb',
+        'disk_free_gb',
         'check_interval_minutes',
         'is_active',
+        'is_maintenance',
         'cpu_usage',
         'ram_usage',
         'disk_usage',
@@ -28,15 +38,27 @@ class VpsServer extends Model
         'last_checked_at',
     ];
 
+    protected $hidden = [
+        'agent_token',
+    ];
+
     /**
      * @return array<string, string>
      */
     protected function casts(): array
     {
         return [
+            'agent_token' => SafeEncryptedString::class,
             'threshold_percent' => 'integer',
+            'ram_total_gb' => 'float',
+            'ram_used_gb' => 'float',
+            'ram_free_gb' => 'float',
+            'disk_total_gb' => 'float',
+            'disk_used_gb' => 'float',
+            'disk_free_gb' => 'float',
             'check_interval_minutes' => 'integer',
             'is_active' => 'boolean',
+            'is_maintenance' => 'boolean',
             'cpu_usage' => 'float',
             'ram_usage' => 'float',
             'disk_usage' => 'float',
@@ -61,5 +83,14 @@ class VpsServer extends Model
     {
         return $this->hasMany(AlertHistory::class, 'target_id')
             ->where('target_type', 'vps');
+    }
+
+    public function safeAgentToken(): string
+    {
+        try {
+            return trim((string) ($this->agent_token ?? ''));
+        } catch (DecryptException) {
+            return '';
+        }
     }
 }

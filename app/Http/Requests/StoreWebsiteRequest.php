@@ -57,6 +57,7 @@ class StoreWebsiteRequest extends FormRequest
             'check_interval_minutes' => ['required', 'integer', 'min:1', 'max:1440'],
             'expected_keyword' => ['nullable', 'string', 'max:120'],
             'is_active' => ['sometimes', 'boolean'],
+            'is_maintenance' => ['sometimes', 'boolean'],
         ];
     }
 

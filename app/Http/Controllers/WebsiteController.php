@@ -6,7 +6,9 @@ use App\Http\Requests\StoreWebsiteRequest;
 use App\Http\Requests\UpdateWebsiteRequest;
 use App\Http\Resources\ErrorLogResource;
 use App\Http\Resources\WebsiteResource;
+use App\Jobs\RunMonitoringCheckJob;
 use App\Models\ErrorLog;
+use App\Models\VpsServer;
 use App\Models\Website;
 use App\Services\IncidentService;
 use App\Services\VpsMonitorService;
@@ -158,6 +160,7 @@ class WebsiteController extends Controller
             'dummy_password' => $isSystemCheck ? ($validated['dummy_password'] ?? null) : null,
             'check_interval_minutes' => (int) $validated['check_interval_minutes'],
             'is_active' => (bool) ($validated['is_active'] ?? true),
+            'is_maintenance' => (bool) ($validated['is_maintenance'] ?? false),
             'expected_keyword' => $validated['expected_keyword'] ?? null,
             'live_status' => 'pending',
             'content_status' => 'pending',
@@ -179,6 +182,7 @@ class WebsiteController extends Controller
             'check_category' => $validated['check_category'],
             'check_interval_minutes' => (int) $validated['check_interval_minutes'],
             'is_active' => (bool) ($validated['is_active'] ?? $website->is_active),
+            'is_maintenance' => (bool) ($validated['is_maintenance'] ?? $website->is_maintenance),
             'expected_keyword' => $validated['expected_keyword'] ?? null,
         ];
 
@@ -219,20 +223,40 @@ class WebsiteController extends Controller
         return back()->with('success', 'Pengecekan website "'.$checked->name.'" selesai.');
     }
 
+    public function toggleMaintenance(Website $website): RedirectResponse
+    {
+        $nextState = ! (bool) $website->is_maintenance;
+        $website->update(['is_maintenance' => $nextState]);
+
+        return back()->with(
+            'success',
+            $nextState
+                ? 'Mode Maintenance diaktifkan untuk "'.$website->name.'" (alert WhatsApp dibungkam sementara).'
+                : 'Mode Maintenance dinonaktifkan untuk "'.$website->name.'".'
+        );
+    }
+
     public function checkAll(Request $request): RedirectResponse
     {
-        $checkedWebsites = $this->websiteMonitorService->checkAll();
+        $websiteIds = Website::query()->active()->orderBy('id')->pluck('id');
+        foreach ($websiteIds as $websiteId) {
+            RunMonitoringCheckJob::dispatch('website', (int) $websiteId);
+        }
 
         $vpsCheckedCount = 0;
         if ($request->boolean('include_vps')) {
-            $vpsCheckedCount = $this->vpsMonitorService->checkAll()->count();
+            $vpsIds = VpsServer::query()->active()->orderBy('id')->pluck('id');
+            foreach ($vpsIds as $vpsId) {
+                RunMonitoringCheckJob::dispatch('vps', (int) $vpsId);
+            }
+            $vpsCheckedCount = $vpsIds->count();
         }
 
         return back()->with(
             'success',
             sprintf(
-                'Pengecekan massal selesai (%d website%s diperiksa).',
-                $checkedWebsites->count(),
+                'Pengecekan massal dijadwalkan di antrean (%d website%s).',
+                $websiteIds->count(),
                 $request->boolean('include_vps') ? ' dan '.$vpsCheckedCount.' server VPS' : ''
             )
         );

@@ -11,3 +11,6 @@ Artisan::command('inspire', function (): void {
 Schedule::command('monitor:run')
     ->everyMinute()
     ->withoutOverlapping(10);
+
+Schedule::command('monitor:prune-logs --days=30')
+    ->dailyAt('02:00');
