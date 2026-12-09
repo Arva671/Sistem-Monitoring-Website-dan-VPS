@@ -8,9 +8,14 @@ use App\Http\Resources\ErrorLogResource;
 use App\Http\Resources\WebsiteResource;
 use App\Jobs\RunMonitoringCheckJob;
 use App\Models\ErrorLog;
+use App\Models\SeoProperty;
+use App\Models\SeoUrl;
 use App\Models\VpsServer;
 use App\Models\Website;
+use App\Services\GoogleSearchConsoleService;
 use App\Services\IncidentService;
+use App\Services\SeoIndexingService;
+use App\Services\SerperSearchService;
 use App\Services\VpsMonitorService;
 use App\Services\WebsiteMonitorService;
 use App\Support\MonitorFormat;
@@ -19,18 +24,25 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class WebsiteController extends Controller
 {
     public function __construct(
         protected WebsiteMonitorService $websiteMonitorService,
         protected VpsMonitorService $vpsMonitorService,
-        protected IncidentService $incidentService
+        protected IncidentService $incidentService,
+        protected SeoIndexingService $seoIndexingService,
+        protected GoogleSearchConsoleService $gscService,
+        protected SerperSearchService $serperService
     ) {}
 
     public function index(Request $request): View
     {
-        $query = Website::query()->orderByDesc('created_at')->orderByDesc('id');
+        $query = Website::query()
+            ->with(['seoProperty.urls.latestCheck'])
+            ->orderByDesc('created_at')
+            ->orderByDesc('id');
 
         $category = $request->string('category')->toString();
         if (in_array($category, ['live_only', 'live_and_system', 'live_and_indexing'], true)) {
@@ -72,6 +84,7 @@ class WebsiteController extends Controller
 
         $websiteModels = $query->get();
         $websites = WebsiteResource::collection($websiteModels)->resolve();
+        $websiteModelsById = $websiteModels->keyBy('id');
         $websiteIds = $websiteModels->pluck('id');
 
         $latestLogsByWebsite = [];
@@ -94,8 +107,13 @@ class WebsiteController extends Controller
         $debugPayloads = [];
         foreach ($websites as $website) {
             $wid = $website['id'];
+            $model = $websiteModelsById->get($wid);
+            $seoDetail = $model ? $this->buildSeoDetailPayload($model) : null;
+
             if (isset($latestLogsByWebsite[$wid])) {
-                $debugPayloads[$wid] = $latestLogsByWebsite[$wid];
+                $debugPayloads[$wid] = array_merge($latestLogsByWebsite[$wid], [
+                    'seo_detail' => $seoDetail,
+                ]);
             } else {
                 $isHealthy = $website['live_status'] === 'online' && ! $website['is_problematic'];
                 $debugPayloads[$wid] = [
@@ -132,6 +150,7 @@ class WebsiteController extends Controller
                             ? sprintf('Status Terakhir: HTTP %s (%d ms) — Tidak ditemukan insiden.', $website['http_status'] ?: 200, $website['response_time_ms'] ?? 0)
                             : 'Target belum pernah diperiksa. Klik "Cek Ulang Target" untuk memulai.',
                     ],
+                    'seo_detail' => $seoDetail,
                 ];
             }
         }
@@ -145,9 +164,15 @@ class WebsiteController extends Controller
         $meta = [
             'total' => Website::query()->count(),
             'filtered' => count($websites),
+            'indexing_count' => Website::query()->where('check_category', 'live_and_indexing')->count(),
         ];
 
-        return view('websites.index', compact('websites', 'debugPayloads', 'filters', 'meta'));
+        $serpConfig = [
+            'configured' => $this->serperService->isConfigured(),
+            'provider' => $this->serperService->activeProvider(),
+        ];
+
+        return view('websites.index', compact('websites', 'debugPayloads', 'filters', 'meta', 'serpConfig'));
     }
 
     public function store(StoreWebsiteRequest $request): RedirectResponse
@@ -159,7 +184,7 @@ class WebsiteController extends Controller
             ? $validated['tech_stack']
             : $this->websiteMonitorService->detectTechStackForUrl($validated['url']);
 
-        Website::query()->create([
+        $website = Website::query()->create([
             'name' => $validated['name'],
             'url' => $validated['url'],
             'tech_stack' => $techStack,
@@ -175,6 +200,10 @@ class WebsiteController extends Controller
             'content_status' => 'pending',
             'login_status' => $hasSecondaryCheck ? 'pending' : 'na',
         ]);
+
+        if ($validated['check_category'] === 'live_and_indexing') {
+            $this->syncWebsiteSeoProperty($website, $request, $validated);
+        }
 
         return redirect()->route('websites.index')->with('success', 'Target website berhasil ditambahkan.');
     }
@@ -220,6 +249,14 @@ class WebsiteController extends Controller
 
         $website->update($payload);
 
+        if ($validated['check_category'] === 'live_and_indexing') {
+            $this->syncWebsiteSeoProperty($website->fresh(), $request, $validated);
+        } else {
+            SeoProperty::query()
+                ->where('website_id', $website->id)
+                ->update(['is_active' => false]);
+        }
+
         return redirect()->route('websites.index')->with('success', 'Konfigurasi target website berhasil diperbarui.');
     }
 
@@ -227,6 +264,7 @@ class WebsiteController extends Controller
     {
         $name = $website->name;
         $this->incidentService->detachDeletedTarget('website', $website->id);
+        SeoProperty::query()->where('website_id', $website->id)->delete();
         $website->delete();
 
         return redirect()->route('websites.index')->with('success', 'Target website "'.$name.'" berhasil dihapus.');
@@ -237,6 +275,175 @@ class WebsiteController extends Controller
         $checked = $this->websiteMonitorService->checkWebsite($website);
 
         return back()->with('success', 'Pengecekan website "'.$checked->name.'" selesai.');
+    }
+
+    public function testGsc(Request $request, Website $website): JsonResponse|RedirectResponse
+    {
+        $property = $website->seoProperty;
+        if (! $property || ! $property->hasGscCredentials()) {
+            $msg = 'Kredensial Google Search Console (GSC Site URL & Service Account JSON) belum dikonfigurasi pada website ini.';
+
+            return $request->expectsJson()
+                ? response()->json(['ok' => false, 'message' => $msg], 422)
+                : back()->with('error', $msg);
+        }
+
+        $result = $this->gscService->verifyConnection($property);
+
+        if ($request->expectsJson()) {
+            return response()->json($result, $result['success'] ? 200 : 422);
+        }
+
+        return back()->with($result['success'] ? 'success' : 'error', $result['message']);
+    }
+
+    public function syncSitemap(Website $website): RedirectResponse
+    {
+        $property = $this->ensureSeoPropertyForWebsite($website);
+        $result = $this->seoIndexingService->syncSitemap($property);
+
+        if ($result['error'] !== null) {
+            return back()->with('error', $result['error']);
+        }
+
+        return back()->with(
+            'success',
+            sprintf(
+                'Sitemap "%s" disinkronkan: %d URL baru ditambahkan, %d diperbarui (total %d URL ditemukan).',
+                $website->name,
+                $result['imported'],
+                $result['updated'],
+                $result['total_found']
+            )
+        );
+    }
+
+    public function storeSeoUrls(Request $request, Website $website): RedirectResponse
+    {
+        $request->validate([
+            'urls_text' => ['nullable', 'string', 'max:65535'],
+            'urls_csv' => ['nullable', 'file', 'max:1024'],
+        ]);
+
+        $property = $this->ensureSeoPropertyForWebsite($website);
+        $rawLines = [];
+
+        if ($request->hasFile('urls_csv') && $request->file('urls_csv')?->isValid()) {
+            $csvContent = file_get_contents($request->file('urls_csv')->getRealPath());
+            if (is_string($csvContent)) {
+                foreach (preg_split('/\r\n|\r|\n/', $csvContent) ?: [] as $line) {
+                    $cells = str_getcsv($line);
+                    if (! empty($cells[0])) {
+                        $rawLines[] = trim((string) $cells[0]);
+                    }
+                }
+            }
+        }
+
+        if (filled($request->input('urls_text'))) {
+            foreach (preg_split('/\r\n|\r|\n/', (string) $request->input('urls_text')) ?: [] as $line) {
+                $rawLines[] = trim($line);
+            }
+        }
+
+        $imported = 0;
+        foreach ($rawLines as $candidate) {
+            if ($candidate === '' || ! preg_match('#^https?://#i', $candidate)) {
+                continue;
+            }
+            $normalized = SeoUrl::normalizeStoredUrl($candidate);
+            $hash = SeoUrl::makeUrlHash($normalized);
+            $created = SeoUrl::query()->firstOrCreate(
+                ['seo_property_id' => $property->id, 'url_hash' => $hash],
+                [
+                    'url' => $normalized,
+                    'source' => 'manual',
+                    'index_status' => 'pending',
+                    'is_indexable' => true,
+                    'in_sitemap' => false,
+                ]
+            );
+            if ($created->wasRecentlyCreated) {
+                $imported++;
+            }
+        }
+
+        return back()->with('success', sprintf('%d URL tambahan berhasil disimpan untuk "%s".', $imported, $website->name));
+    }
+
+    public function checkSeoUrl(Website $website, SeoUrl $seoUrl): RedirectResponse
+    {
+        $property = $website->seoProperty;
+        if (! $property || (int) $seoUrl->seo_property_id !== (int) $property->id) {
+            abort(404);
+        }
+
+        $check = $this->seoIndexingService->checkUrl($seoUrl);
+
+        return back()->with(
+            'success',
+            sprintf('Audit SEO URL selesai (%s — %s).', $seoUrl->url, $check->index_status)
+        );
+    }
+
+    public function exportSeo(Request $request): StreamedResponse
+    {
+        $websiteId = $request->integer('website_id');
+        $filename = 'ardata-seo-indexing-'.now()->timezone('Asia/Jakarta')->format('Ymd-Hi').'.csv';
+
+        $urls = SeoUrl::query()
+            ->with(['property.website', 'latestCheck'])
+            ->when($websiteId > 0, function (Builder $q) use ($websiteId): void {
+                $q->whereHas('property', fn (Builder $p) => $p->where('website_id', $websiteId));
+            })
+            ->orderByDesc('last_checked_at')
+            ->orderByDesc('id')
+            ->get();
+
+        return response()->streamDownload(function () use ($urls): void {
+            $handle = fopen('php://output', 'w');
+            if ($handle === false) {
+                return;
+            }
+            fwrite($handle, "\xEF\xBB\xBF");
+            fputcsv($handle, [
+                'Website',
+                'URL',
+                'Sumber',
+                'Status Indexing',
+                'Metode Cek',
+                'HTTP Status',
+                'Indexable',
+                'Robots Allowed',
+                'Noindex',
+                'Canonical URL',
+                'Coverage State (GSC)',
+                'Alasan Pemblokiran',
+                'Rekomendasi Perbaikan',
+                'Terakhir Dicek (WIB)',
+            ]);
+
+            foreach ($urls as $url) {
+                $latest = $url->latestCheck;
+                fputcsv($handle, [
+                    $url->property?->website?->name ?? $url->property?->name ?? '-',
+                    $url->url,
+                    $url->source,
+                    $url->index_status,
+                    $latest?->method_used ?? '-',
+                    $url->http_status ?? 'N/A',
+                    $url->is_indexable ? 'Ya' : 'Tidak',
+                    $latest ? ($latest->robots_allowed ? 'Diizinkan' : 'Diblokir') : '-',
+                    $latest ? ($latest->has_noindex ? 'Ya' : 'Tidak') : '-',
+                    $url->canonical_url ?? '-',
+                    $url->coverage_state ?? '-',
+                    $url->blocking_reason ?? '-',
+                    $latest?->recommended_action ?? '-',
+                    $url->last_checked_at?->copy()->timezone('Asia/Jakarta')->format('Y-m-d H:i:s') ?? '-',
+                ]);
+            }
+            fclose($handle);
+        }, $filename, ['Content-Type' => 'text/csv; charset=UTF-8']);
     }
 
     public function checkDefacement(Request $request, Website $website): JsonResponse|RedirectResponse
@@ -291,5 +498,157 @@ class WebsiteController extends Controller
                 $request->boolean('include_vps') ? ' dan '.$vpsCheckedCount.' server VPS' : ''
             )
         );
+    }
+
+    /**
+     * Create or update linked SeoProperty and ensure primary URL is registered in seo_urls.
+     *
+     * @param  array<string, mixed>  $validated
+     */
+    protected function syncWebsiteSeoProperty(Website $website, StoreWebsiteRequest $request, array $validated): SeoProperty
+    {
+        $existing = SeoProperty::query()->where('website_id', $website->id)->first();
+        $jsonInput = $request->resolveServiceAccountJsonInput();
+        $clearJson = $request->boolean('clear_gsc_json');
+
+        $propertyData = [
+            'website_id' => $website->id,
+            'name' => $website->name,
+            'base_url' => rtrim($website->url, '/'),
+            'gsc_site_url' => $validated['gsc_site_url'] ?? $existing?->gsc_site_url,
+            'sitemap_url' => $validated['sitemap_url'] ?? $existing?->sitemap_url,
+            'preferred_method' => $validated['preferred_method'] ?? $existing?->preferred_method ?? 'auto',
+            'is_active' => (bool) $website->is_active,
+            'check_interval_minutes' => max(60, (int) $website->check_interval_minutes),
+        ];
+
+        if ($clearJson) {
+            $propertyData['gsc_service_account_json'] = null;
+        } elseif ($jsonInput !== null) {
+            $propertyData['gsc_service_account_json'] = $jsonInput;
+        }
+
+        if ($existing) {
+            $existing->update($propertyData);
+            $property = $existing->fresh();
+        } else {
+            $property = SeoProperty::query()->create($propertyData);
+        }
+
+        $normalizedUrl = SeoUrl::normalizeStoredUrl($website->url);
+        SeoUrl::query()->firstOrCreate(
+            [
+                'seo_property_id' => $property->id,
+                'url_hash' => SeoUrl::makeUrlHash($normalizedUrl),
+            ],
+            [
+                'url' => $normalizedUrl,
+                'source' => 'manual',
+                'index_status' => 'pending',
+                'is_indexable' => true,
+                'in_sitemap' => false,
+            ]
+        );
+
+        return $property;
+    }
+
+    protected function ensureSeoPropertyForWebsite(Website $website): SeoProperty
+    {
+        $property = SeoProperty::query()->firstOrCreate(
+            ['website_id' => $website->id],
+            [
+                'name' => $website->name,
+                'base_url' => rtrim($website->url, '/'),
+                'preferred_method' => 'auto',
+                'is_active' => true,
+                'check_interval_minutes' => max(60, (int) $website->check_interval_minutes),
+            ]
+        );
+
+        $normalizedUrl = SeoUrl::normalizeStoredUrl($website->url);
+        SeoUrl::query()->firstOrCreate(
+            [
+                'seo_property_id' => $property->id,
+                'url_hash' => SeoUrl::makeUrlHash($normalizedUrl),
+            ],
+            [
+                'url' => $normalizedUrl,
+                'source' => 'manual',
+                'index_status' => 'pending',
+                'is_indexable' => true,
+                'in_sitemap' => false,
+            ]
+        );
+
+        return $property;
+    }
+
+    /**
+     * Build structured technical SEO + GSC/SERP detail payload for the Websites drawer.
+     *
+     * @return array<string, mixed>|null
+     */
+    protected function buildSeoDetailPayload(Website $website): ?array
+    {
+        if ($website->check_category !== 'live_and_indexing') {
+            return null;
+        }
+
+        $property = $website->seoProperty;
+        $urls = $property?->urls ?? collect();
+        $normalizedMain = SeoUrl::normalizeStoredUrl($website->url);
+        $mainUrl = $urls->firstWhere('url', $normalizedMain) ?? $urls->first();
+        $latest = $mainUrl?->latestCheck;
+        $rawMeta = is_array($latest?->raw_meta) ? $latest->raw_meta : [];
+        $auditMeta = is_array($rawMeta['audit'] ?? null) ? $rawMeta['audit'] : [];
+        $gscMeta = is_array($rawMeta['gsc'] ?? null) ? $rawMeta['gsc'] : [];
+        $serpMeta = is_array($rawMeta['serp'] ?? null) ? $rawMeta['serp'] : [];
+
+        return [
+            'website_id' => $website->id,
+            'target_url' => $website->url,
+            'index_status' => $mainUrl?->index_status ?? $website->google_index_status ?? 'pending',
+            'method_used' => $latest?->method_used ?? 'technical_only',
+            'http_status' => $mainUrl?->http_status ?? $website->http_status,
+            'final_url' => $auditMeta['final_url'] ?? $website->url,
+            'is_redirected' => (bool) ($auditMeta['is_redirected'] ?? false),
+            'redirect_hops' => (int) ($auditMeta['redirect_hops'] ?? 0),
+            'meta_robots' => $website->meta_robots ?? 'index, follow',
+            'noindex_source' => $auditMeta['noindex_source'] ?? null,
+            'robots_allowed' => $latest ? (bool) $latest->robots_allowed : $website->robots_txt_allowed,
+            'robots_rule_detail' => $auditMeta['robots_rule_detail'] ?? null,
+            'html_canonical' => $mainUrl?->canonical_url ?? $website->canonical_url,
+            'canonical_status' => $website->canonical_status ?? 'pending',
+            'google_canonical' => $gscMeta['google_canonical'] ?? null,
+            'user_canonical' => $gscMeta['user_canonical'] ?? null,
+            'title' => $auditMeta['title'] ?? null,
+            'has_meta_description' => $auditMeta['has_meta_description'] ?? null,
+            'coverage_state' => $mainUrl?->coverage_state ?? ($gscMeta['coverage_state'] ?? null),
+            'verdict' => $mainUrl?->last_verdict ?? ($gscMeta['verdict'] ?? null),
+            'last_crawl_time' => $mainUrl?->last_crawl_time
+                ? MonitorFormat::drawerTimestamp($mainUrl->last_crawl_time)
+                : (! empty($gscMeta['last_crawl_time']) ? MonitorFormat::drawerTimestamp($gscMeta['last_crawl_time']) : null),
+            'diagnosis_summary' => $latest?->diagnosis_summary,
+            'recommended_action' => $latest?->recommended_action,
+            'serp_provider' => $serpMeta['provider'] ?? null,
+            'gsc_site_url' => $property?->gsc_site_url,
+            'has_gsc_credentials' => $property ? $property->hasGscCredentials() : false,
+            'gsc_quota_used' => $property ? (int) $property->daily_gsc_quota_used : 0,
+            'gsc_quota_limit' => SeoProperty::DAILY_GSC_QUOTA_LIMIT,
+            'sitemap_url' => $property?->sitemap_url,
+            'sitemap_urls' => $urls->take(10)->map(fn (SeoUrl $u): array => [
+                'id' => $u->id,
+                'url' => $u->url,
+                'index_status' => $u->index_status,
+                'http_status' => $u->http_status,
+                'source' => $u->source,
+                'check_url' => route('websites.seo-urls.check', [$website->id, $u->id]),
+            ])->values()->all(),
+            'total_urls_count' => $urls->count(),
+            'test_gsc_url' => route('websites.test-gsc', $website->id),
+            'sync_sitemap_url' => route('websites.sync-sitemap', $website->id),
+            'export_seo_url' => route('websites.seo-export', ['website_id' => $website->id]),
+        ];
     }
 }

@@ -36,12 +36,6 @@ return [
         'timeout' => (int) env('AI_TIMEOUT', 15),
     ],
 
-    'google_cse' => [
-        'api_key' => env('GOOGLE_CSE_API_KEY'),
-        'cx' => env('GOOGLE_CSE_CX'),
-        'endpoint' => env('GOOGLE_CSE_ENDPOINT', 'https://www.googleapis.com/customsearch/v1'),
-    ],
-
     'serper' => [
         'key' => env('SERPER_API_KEY'),
         'endpoint' => env('SERPER_ENDPOINT', 'https://google.serper.dev/search'),

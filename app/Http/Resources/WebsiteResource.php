@@ -2,8 +2,11 @@
 
 namespace App\Http\Resources;
 
+use App\Models\SeoUrl;
+use App\Services\GoogleSearchConsoleService;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
+use Throwable;
 
 class WebsiteResource extends JsonResource
 {
@@ -12,6 +15,25 @@ class WebsiteResource extends JsonResource
      */
     public function toArray(Request $request): array
     {
+        $seoProp = $this->relationLoaded('seoProperty') ? $this->seoProperty : null;
+        $gscClientEmail = null;
+
+        if ($seoProp && ! empty($seoProp->gsc_service_account_json)) {
+            try {
+                $parsed = app(GoogleSearchConsoleService::class)->parseServiceAccountJson((string) $seoProp->gsc_service_account_json);
+                $gscClientEmail = $parsed['client_email'];
+            } catch (Throwable) {
+                $gscClientEmail = null;
+            }
+        }
+
+        $mainSeoUrl = null;
+        if ($seoProp && $seoProp->relationLoaded('urls')) {
+            $normalizedTarget = SeoUrl::normalizeStoredUrl((string) $this->url);
+            $mainSeoUrl = $seoProp->urls->firstWhere('url', $normalizedTarget) ?? $seoProp->urls->first();
+        }
+        $latestSeoCheck = ($mainSeoUrl && $mainSeoUrl->relationLoaded('latestCheck')) ? $mainSeoUrl->latestCheck : null;
+
         return [
             'id' => $this->id,
             'name' => $this->name,
@@ -33,7 +55,25 @@ class WebsiteResource extends JsonResource
             'login_status' => $this->login_status,
             'robots_txt_allowed' => $this->robots_txt_allowed,
             'meta_robots' => $this->meta_robots,
-            'google_index_status' => $this->google_index_status,
+            'canonical_url' => $this->canonical_url,
+            'canonical_status' => $this->canonical_status ?? 'pending',
+            'google_index_status' => $this->google_index_status ?? 'pending',
+            'seo_checked_at' => $this->seo_checked_at?->toIso8601String(),
+            'seo_issues' => is_array($this->seo_issues) ? $this->seo_issues : [],
+            // Safe SEO/GSC property metadata (never leaks private_key)
+            'seo_property_id' => $seoProp?->id,
+            'gsc_site_url' => $seoProp?->gsc_site_url,
+            'sitemap_url' => $seoProp?->sitemap_url,
+            'preferred_method' => $seoProp?->preferred_method ?? 'auto',
+            'has_gsc_credentials' => $seoProp ? $seoProp->hasGscCredentials() : false,
+            'gsc_client_email' => $gscClientEmail,
+            'daily_gsc_quota_used' => $seoProp ? (int) $seoProp->daily_gsc_quota_used : 0,
+            'remaining_gsc_quota' => $seoProp ? $seoProp->remainingDailyGscQuota() : 2000,
+            'seo_urls_count' => $seoProp && $seoProp->relationLoaded('urls') ? $seoProp->urls->count() : 0,
+            'seo_method_used' => $latestSeoCheck?->method_used,
+            'seo_index_status' => $mainSeoUrl?->index_status ?? $this->google_index_status ?? 'pending',
+            'seo_coverage_state' => $mainSeoUrl?->coverage_state,
+            'seo_blocking_reason' => $mainSeoUrl?->blocking_reason,
             'response_time_ms' => $this->response_time_ms,
             'ssl_expires_at' => $this->ssl_expires_at?->toIso8601String(),
             'ssl_days_remaining' => $this->ssl_days_remaining !== null ? (int) $this->ssl_days_remaining : null,

@@ -18,8 +18,8 @@ class ArdataImprovementsTest extends TestCase
     {
         $this->get('/')->assertOk();
         $this->get('/vps')->assertOk();
-        $this->get('/websites')->assertOk();
-        $this->get('/seo-indexing')->assertOk();
+        $this->get('/websites')->assertOk()->assertDontSee('href="'.route('seo.index').'"', false);
+        $this->get('/seo-indexing')->assertRedirect(route('websites.index', ['category' => 'live_and_indexing']));
         $this->get('/users')->assertNotFound();
     }
 

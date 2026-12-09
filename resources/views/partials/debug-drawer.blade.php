@@ -78,6 +78,107 @@
             <code class="tone-danger" x-text="{{ $logVar }}?.redirect_url || '-'"></code>
         </section>
 
+        <section class="comparison" x-show="{{ $logVar }}?.seo_detail" x-cloak>
+            <h4>
+                <svg aria-hidden="true" class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="11" cy="11" r="7"></circle>
+                    <path d="m20 20-3.5-3.5"></path>
+                    <path d="M8.5 11.2 10.2 13l3.3-3.6"></path>
+                </svg>
+                Detail Audit SEO &amp; Live Indexing
+            </h4>
+
+            <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 10px; font-size: 11.5px;">
+                <div>
+                    <span style="color: var(--muted); display: block;">Status Indexing</span>
+                    <strong class="mono" x-text="{{ $logVar }}?.seo_detail?.index_status || 'pending'"></strong>
+                </div>
+                <div>
+                    <span style="color: var(--muted); display: block;">Metode Verifikasi</span>
+                    <strong class="mono" x-text="{{ $logVar }}?.seo_detail?.method_used === 'gsc_api' ? 'GSC Resmi' : ({{ $logVar }}?.seo_detail?.method_used === 'serper' ? 'Indikatif SERP (site:)' : 'Pra-Audit Teknis')"></strong>
+                </div>
+                <div>
+                    <span style="color: var(--muted); display: block;">HTTP / Redirect</span>
+                    <strong class="mono" x-text="({{ $logVar }}?.seo_detail?.http_status || 'N/A') + ({{ $logVar }}?.seo_detail?.is_redirected ? ' (' + {{ $logVar }}?.seo_detail?.redirect_hops + ' hop)' : '')"></strong>
+                </div>
+                <div>
+                    <span style="color: var(--muted); display: block;">robots.txt</span>
+                    <strong class="mono" x-text="{{ $logVar }}?.seo_detail?.robots_allowed === false ? 'Diblokir (Disallow)' : ({{ $logVar }}?.seo_detail?.robots_allowed === true ? 'Diizinkan' : 'Menunggu')"></strong>
+                </div>
+                <div>
+                    <span style="color: var(--muted); display: block;">Meta Robots / X-Robots</span>
+                    <strong class="mono" x-text="{{ $logVar }}?.seo_detail?.meta_robots || '-'"></strong>
+                </div>
+                <div>
+                    <span style="color: var(--muted); display: block;">Last Crawl (GSC)</span>
+                    <strong class="mono" x-text="{{ $logVar }}?.seo_detail?.last_crawl_time || '-'"></strong>
+                </div>
+            </div>
+
+            <p>Target URL</p>
+            <code class="mono" x-text="{{ $logVar }}?.seo_detail?.target_url || '-'"></code>
+
+            <template x-if="{{ $logVar }}?.seo_detail?.is_redirected">
+                <div>
+                    <p>Final URL (Setelah Redirect)</p>
+                    <code class="mono" x-text="{{ $logVar }}?.seo_detail?.final_url || '-'"></code>
+                </div>
+            </template>
+
+            <p>HTML Canonical (<span x-text="{{ $logVar }}?.seo_detail?.canonical_status || 'pending'"></span>)</p>
+            <code class="mono" x-text="{{ $logVar }}?.seo_detail?.html_canonical || 'Tidak ada tag canonical'"></code>
+
+            <template x-if="{{ $logVar }}?.seo_detail?.google_canonical || {{ $logVar }}?.seo_detail?.user_canonical">
+                <div>
+                    <p>GSC Google Canonical / User Canonical</p>
+                    <code class="mono" x-text="({{ $logVar }}?.seo_detail?.google_canonical || '-') + ' | ' + ({{ $logVar }}?.seo_detail?.user_canonical || '-')"></code>
+                </div>
+            </template>
+
+            <template x-if="{{ $logVar }}?.seo_detail?.coverage_state">
+                <div>
+                    <p>Coverage State (GSC)</p>
+                    <code class="mono" x-text="{{ $logVar }}?.seo_detail?.coverage_state"></code>
+                </div>
+            </template>
+
+            <template x-if="{{ $logVar }}?.seo_detail?.title !== null">
+                <div style="margin-top: 6px; font-size: 11.5px; color: var(--body);">
+                    <strong>&lt;title&gt;:</strong> <span x-text="{{ $logVar }}?.seo_detail?.title || '(Kosong)'"></span>
+                    • <strong>Meta Desc:</strong> <span x-text="{{ $logVar }}?.seo_detail?.has_meta_description ? 'Ada' : 'Kosong'"></span>
+                </div>
+            </template>
+
+            <template x-if="{{ $logVar }}?.seo_detail?.recommended_action">
+                <div style="margin-top: 8px; padding: 8px 10px; border-radius: 8px; background: #f3faf9; font-size: 11.5px; line-height: 1.5;">
+                    <strong>Rekomendasi Perbaikan:</strong>
+                    <span x-text="{{ $logVar }}?.seo_detail?.recommended_action"></span>
+                </div>
+            </template>
+
+            <template x-if="({{ $logVar }}?.seo_detail?.sitemap_urls || []).length > 0">
+                <div style="margin-top: 10px;">
+                    <p>Daftar URL Sitemap / Terdaftar (<span class="mono" x-text="{{ $logVar }}?.seo_detail?.total_urls_count || 0"></span> URL)</p>
+                    <div style="display: grid; gap: 6px; margin-top: 4px;">
+                        <template x-for="u in {{ $logVar }}.seo_detail.sitemap_urls" :key="u.id">
+                            <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px; border: 1px solid var(--line-soft); border-radius: 7px; font-size: 11px;">
+                                <div style="min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+                                    <span class="mono" x-text="u.url" :title="u.url"></span>
+                                </div>
+                                <div style="display: flex; align-items: center; gap: 6px; flex-shrink: 0;">
+                                    <span class="badge tone-neutral" style="font-size: 10px;" x-text="u.index_status"></span>
+                                    <form method="POST" :action="u.check_url" style="display: inline;">
+                                        @csrf
+                                        <button type="submit" class="button button-outline" style="padding: 2px 7px; font-size: 10px;">Cek</button>
+                                    </form>
+                                </div>
+                            </div>
+                        </template>
+                    </div>
+                </div>
+            </template>
+        </section>
+
         <section class="ai-diagnosis" x-show="{{ $logVar }}?.id" x-cloak>
             <div class="ai-diagnosis-header">
                 <div class="ai-diagnosis-title">

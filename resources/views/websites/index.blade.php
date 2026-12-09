@@ -29,6 +29,11 @@
             'dummy_email' => old('dummy_email', ''),
             'check_interval_minutes' => (int) old('check_interval_minutes', 5),
             'has_dummy_password' => (bool) old('_has_dummy_password', false),
+            'gsc_site_url' => old('gsc_site_url', ''),
+            'sitemap_url' => old('sitemap_url', ''),
+            'preferred_method' => old('preferred_method', 'auto'),
+            'has_gsc_credentials' => (bool) old('_has_gsc_credentials', false),
+            'gsc_client_email' => old('_gsc_client_email', ''),
         ],
     ];
 @endphp
@@ -46,6 +51,21 @@
             </div>
             <div class="header-actions" x-data="{ checkingAll: false }">
                 <x-auto-refresh-toggle />
+
+                @if(($filters['category'] ?? '') === 'live_and_indexing' || ($meta['indexing_count'] ?? 0) > 0)
+                    <a
+                        href="{{ route('websites.seo-export') }}"
+                        class="button button-outline"
+                        title="Ekspor laporan audit SEO & Live Indexing ke CSV"
+                    >
+                        <svg aria-hidden="true" class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                            <polyline points="7 10 12 15 17 10"></polyline>
+                            <line x1="12" y1="15" x2="12" y2="3"></line>
+                        </svg>
+                        <span>Ekspor SEO CSV</span>
+                    </a>
+                @endif
 
                 @if(!auth()->check() || auth()->user()->isAdmin())
                     @if($meta['total'] > 0)
@@ -216,33 +236,49 @@
                                 </td>
                                 <td>
                                     @if($website['check_category'] === 'live_and_indexing')
-                                        @if($website['login_status'] === 'success')
-                                            <span class="badge tone-ok">
-                                                <span class="status-dot"></span>
-                                                Indexable
-                                            </span>
-                                        @elseif($website['login_status'] === 'failed')
-                                            @php
-                                                $metaStr = strtolower((string) ($website['meta_robots'] ?? ''));
-                                                $hasMetaNoindex = str_contains($metaStr, 'noindex') || preg_match('/\bnone\b/', $metaStr) === 1;
-                                                $robotsBlocked = ($website['robots_txt_allowed'] ?? true) === false;
-                                                $indexFailLabel = match (true) {
-                                                    $hasMetaNoindex && $robotsBlocked => 'Noindex & Disallow: /',
-                                                    $robotsBlocked => 'Robots Disallow: /',
-                                                    $hasMetaNoindex => 'Meta Noindex',
-                                                    ($website['google_index_status'] ?? null) === 'deindexed' => 'De-Index Google',
-                                                    default => 'Indexing Diblokir',
-                                                };
-                                            @endphp
-                                            <span class="badge tone-danger">
-                                                <span class="status-dot"></span>
-                                                {{ $indexFailLabel }}
-                                            </span>
-                                        @else
-                                            <span class="badge tone-neutral">
-                                                <span class="status-dot"></span>
-                                                Menunggu
-                                            </span>
+                                        @php
+                                            $seoIdxStatus = $website['seo_index_status'] ?? $website['google_index_status'] ?? 'pending';
+                                            $seoMethod = $website['seo_method_used'] ?? null;
+                                            $metaStr = strtolower((string) ($website['meta_robots'] ?? ''));
+                                            $hasMetaNoindex = str_contains($metaStr, 'noindex') || preg_match('/\bnone\b/', $metaStr) === 1;
+                                            $robotsBlocked = ($website['robots_txt_allowed'] ?? true) === false;
+                                            $canonicalMismatch = ($website['canonical_status'] ?? '') === 'mismatch';
+
+                                            [$idxLabel, $idxTone] = match ($seoIdxStatus) {
+                                                'indexed' => $seoMethod === 'serper'
+                                                    ? ['Indikatif SERP (site:)', 'tone-ok']
+                                                    : ['Terindeks (GSC Resmi)', 'tone-ok'],
+                                                'not_indexed_yet' => ['Belum Terindeks', 'tone-warn'],
+                                                'blocked_technical' => ['Diblokir Teknis', 'tone-danger'],
+                                                'deindexed' => ['De-indexed', 'tone-danger'],
+                                                default => $website['login_status'] === 'failed'
+                                                    ? ['Diblokir Teknis', 'tone-danger']
+                                                    : ['Menunggu Cek GSC/SERP', 'tone-neutral'],
+                                            };
+
+                                            $auditChips = [];
+                                            if ($website['http_status']) {
+                                                $auditChips[] = 'HTTP '.$website['http_status'];
+                                            }
+                                            if ($hasMetaNoindex) {
+                                                $auditChips[] = 'Noindex';
+                                            }
+                                            if ($robotsBlocked) {
+                                                $auditChips[] = 'Robots Disallow';
+                                            }
+                                            if ($canonicalMismatch) {
+                                                $auditChips[] = 'Canonical Mismatch';
+                                            }
+                                        @endphp
+                                        <span class="badge {{ $idxTone }}">
+                                            <span class="status-dot"></span>
+                                            {{ $idxLabel }}
+                                        </span>
+                                        @if(count($auditChips) > 0)
+                                            <span class="cell-sub mono">{{ implode(' • ', $auditChips) }}</span>
+                                        @endif
+                                        @if(!empty($website['has_gsc_credentials']))
+                                            <span class="cell-sub mono">GSC {{ $website['daily_gsc_quota_used'] ?? 0 }}/2000</span>
                                         @endif
                                     @elseif($website['check_category'] !== 'live_and_system' || $website['login_status'] === 'na')
                                         <span class="badge tone-neutral">
@@ -323,10 +359,47 @@
                                             </svg>
                                         </button>
 
+                                        @if($website['check_category'] === 'live_and_indexing' && !empty($website['has_gsc_credentials']))
+                                            <form method="POST" action="{{ route('websites.test-gsc', $website['id']) }}">
+                                                @csrf
+                                                <button
+                                                    type="submit"
+                                                    class="icon-button"
+                                                    title="Tes Koneksi GSC API"
+                                                    aria-label="Tes Koneksi GSC API"
+                                                >
+                                                    <svg aria-hidden="true" class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                                                        <circle cx="11" cy="11" r="7"></circle>
+                                                        <path d="m20 20-3.5-3.5"></path>
+                                                        <path d="M8.5 11.2 10.2 13l3.3-3.6"></path>
+                                                    </svg>
+                                                </button>
+                                            </form>
+                                        @endif
+
+                                        @if($website['check_category'] === 'live_and_indexing' && !empty($website['sitemap_url']))
+                                            <form method="POST" action="{{ route('websites.sync-sitemap', $website['id']) }}">
+                                                @csrf
+                                                <button
+                                                    type="submit"
+                                                    class="icon-button"
+                                                    title="Sync Sitemap XML ({{ $website['seo_urls_count'] ?? 0 }} URL)"
+                                                    aria-label="Sync Sitemap XML"
+                                                >
+                                                    <svg aria-hidden="true" class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                                                        <rect x="9" y="3" width="6" height="4" rx="1"></rect>
+                                                        <rect x="3" y="17" width="6" height="4" rx="1"></rect>
+                                                        <rect x="15" y="17" width="6" height="4" rx="1"></rect>
+                                                        <path d="M12 7v5m-6 5v-2.5A2.5 2.5 0 0 1 8.5 12h7a2.5 2.5 0 0 1 2.5 2.5V17"></path>
+                                                    </svg>
+                                                </button>
+                                            </form>
+                                        @endif
+
                                         <button
                                             type="button"
                                             class="icon-button"
-                                            title="Detail Debug"
+                                            title="{{ $website['check_category'] === 'live_and_indexing' ? 'Detail Audit SEO & Debug' : 'Detail Debug' }}"
                                             aria-label="Detail Debug"
                                             @click="openDebug(@js($debugPayloads[$website['id']]))"
                                         >
@@ -423,10 +496,12 @@
                 aria-labelledby="website-modal-title"
                 class="modal"
             >
-                <form method="POST" :action="formAction" @submit="isSubmitting = true">
+                <form method="POST" :action="formAction" enctype="multipart/form-data" @submit="isSubmitting = true">
                     @csrf
                     <input type="hidden" name="_edit_website_id" :value="isEdit ? editId : ''" />
                     <input type="hidden" name="_has_dummy_password" :value="hasDummyPassword ? 1 : 0" />
+                    <input type="hidden" name="_has_gsc_credentials" :value="hasGscCredentials ? 1 : 0" />
+                    <input type="hidden" name="_gsc_client_email" :value="gscClientEmail" />
                     <template x-if="isEdit">
                         <input type="hidden" name="_method" value="PUT" />
                     </template>
@@ -645,6 +720,109 @@
                                     </div>
                                 </div>
                             </div>
+                        </section>
+
+                        <section
+                            class="recessed-system"
+                            x-show="checkCategory === 'live_and_indexing'"
+                            x-transition.opacity.duration.150ms
+                            x-cloak
+                        >
+                            <h3>
+                                <svg aria-hidden="true" class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+                                    <circle cx="11" cy="11" r="7"></circle>
+                                    <path d="m20 20-3.5-3.5"></path>
+                                    <path d="M8.5 11.2 10.2 13l3.3-3.6"></path>
+                                </svg>
+                                Konfigurasi Live Indexing SEO &amp; Google Search Console (GSC API)
+                            </h3>
+
+                            <div class="form-grid">
+                                <label class="field">
+                                    <span>GSC Site URL (Opsional)</span>
+                                    <input
+                                        type="text"
+                                        name="gsc_site_url"
+                                        class="mono"
+                                        :disabled="checkCategory !== 'live_and_indexing'"
+                                        placeholder="sc-domain:domainanda.com atau https://domainanda.com/"
+                                        x-model="gscSiteUrl"
+                                    />
+                                </label>
+
+                                <label class="field">
+                                    <span>URL Sitemap XML (Opsional)</span>
+                                    <input
+                                        type="url"
+                                        name="sitemap_url"
+                                        class="mono"
+                                        :disabled="checkCategory !== 'live_and_indexing'"
+                                        placeholder="https://domainanda.com/sitemap.xml"
+                                        x-model="sitemapUrl"
+                                    />
+                                </label>
+                            </div>
+
+                            <label class="field">
+                                <span>Metode Verifikasi Indexing</span>
+                                <span class="select-wrap" style="width: 100%;">
+                                    <select
+                                        name="preferred_method"
+                                        :disabled="checkCategory !== 'live_and_indexing'"
+                                        x-model="preferredMethod"
+                                    >
+                                        <option value="auto">Otomatis (GSC API Resmi → Fallback SERP API → Pra-Audit Teknis)</option>
+                                        <option value="gsc_api">GSC URL Inspection API (Resmi)</option>
+                                        <option value="serper">SERP API Indikatif (Serper.dev / SerpApi)</option>
+                                    </select>
+                                </span>
+                            </label>
+
+                            <div class="form-grid">
+                                <label class="field">
+                                    <span>Upload Service Account JSON (.json)</span>
+                                    <input
+                                        type="file"
+                                        name="gsc_service_account_file"
+                                        accept=".json,application/json"
+                                        :disabled="checkCategory !== 'live_and_indexing'"
+                                    />
+                                </label>
+
+                                <label class="field">
+                                    <span>Atau Paste JSON Service Account Google</span>
+                                    <textarea
+                                        name="gsc_service_account_json"
+                                        rows="2"
+                                        class="mono"
+                                        :disabled="checkCategory !== 'live_and_indexing'"
+                                        placeholder='{"type":"service_account","client_email":"...","private_key":"..."}'
+                                        x-model="gscServiceAccountJson"
+                                    ></textarea>
+                                </label>
+                            </div>
+
+                            <template x-if="isEdit && hasGscCredentials">
+                                <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 8px 10px; border-radius: 8px; background: var(--surface-subtle, rgba(0,0,0,0.03)); font-size: 12px;">
+                                    <span>
+                                        <strong style="color: var(--ok);">Kredensial GSC tersimpan terenkripsi</strong>
+                                        <span class="mono" x-show="gscClientEmail" x-text="' (' + gscClientEmail + ')'"></span>
+                                    </span>
+                                    <label style="display: inline-flex; align-items: center; gap: 6px; cursor: pointer;">
+                                        <input type="checkbox" name="clear_gsc_json" value="1" x-model="clearGscJson" />
+                                        <span>Hapus kredensial GSC tersimpan</span>
+                                    </label>
+                                </div>
+                            </template>
+
+                            <small style="color: var(--muted); font-size: 11.5px; line-height: 1.5; display: block;">
+                                Status Fallback SERP API:
+                                @if(!empty($serpConfig['configured']))
+                                    <strong style="color: var(--ok);">Aktif ({{ strtoupper($serpConfig['provider'] ?? 'serper') }})</strong> — digunakan sebagai Indikatif SERP (<code>site:</code>) jika GSC belum diisi.
+                                @else
+                                    <strong>Belum dikonfigurasi</strong> — isi <code>SERPER_API_KEY</code> atau <code>SERPAPI_KEY</code> di <code>.env</code> untuk fallback SERP resmi, atau unggah Service Account JSON GSC di atas.
+                                @endif
+                            </small>
                         </section>
 
                         <fieldset>

@@ -465,6 +465,13 @@ Alpine.data('websitePage', (config = {}) => ({
   dummyEmail: config.old?.dummy_email || '',
   dummyPassword: '',
   hasDummyPassword: Boolean(config.old?.has_dummy_password),
+  gscSiteUrl: config.old?.gsc_site_url || '',
+  sitemapUrl: config.old?.sitemap_url || '',
+  preferredMethod: config.old?.preferred_method || 'auto',
+  hasGscCredentials: Boolean(config.old?.has_gsc_credentials),
+  gscClientEmail: config.old?.gsc_client_email || '',
+  gscServiceAccountJson: '',
+  clearGscJson: false,
   interval: Number(config.old?.check_interval_minutes || 5),
   showPassword: false,
   isSubmitting: false,
@@ -496,6 +503,13 @@ Alpine.data('websitePage', (config = {}) => ({
     this.dummyEmail = '';
     this.dummyPassword = '';
     this.hasDummyPassword = false;
+    this.gscSiteUrl = '';
+    this.sitemapUrl = '';
+    this.preferredMethod = 'auto';
+    this.hasGscCredentials = false;
+    this.gscClientEmail = '';
+    this.gscServiceAccountJson = '';
+    this.clearGscJson = false;
     this.interval = 5;
     this.showPassword = false;
     this.isSubmitting = false;
@@ -513,6 +527,13 @@ Alpine.data('websitePage', (config = {}) => ({
     this.dummyEmail = website.dummy_email || '';
     this.dummyPassword = '';
     this.hasDummyPassword = Boolean(website.has_dummy_password);
+    this.gscSiteUrl = website.gsc_site_url || '';
+    this.sitemapUrl = website.sitemap_url || '';
+    this.preferredMethod = website.preferred_method || 'auto';
+    this.hasGscCredentials = Boolean(website.has_gsc_credentials);
+    this.gscClientEmail = website.gsc_client_email || '';
+    this.gscServiceAccountJson = '';
+    this.clearGscJson = false;
     this.interval = Number(website.check_interval_minutes || 5);
     this.showPassword = false;
     this.isSubmitting = false;

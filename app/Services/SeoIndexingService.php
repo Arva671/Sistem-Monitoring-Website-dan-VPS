@@ -291,6 +291,77 @@ class SeoIndexingService
      */
     public function checkWebsite(Website $website): Website
     {
+        $property = SeoProperty::query()
+            ->where('website_id', $website->id)
+            ->first();
+
+        if ($property) {
+            $normalizedUrl = SeoUrl::normalizeStoredUrl($website->url);
+            $mainSeoUrl = SeoUrl::query()->firstOrCreate(
+                [
+                    'seo_property_id' => $property->id,
+                    'url_hash' => SeoUrl::makeUrlHash($normalizedUrl),
+                ],
+                [
+                    'url' => $normalizedUrl,
+                    'source' => 'manual',
+                    'index_status' => 'pending',
+                    'is_indexable' => true,
+                    'in_sitemap' => false,
+                ]
+            );
+
+            $check = $this->checkUrl($mainSeoUrl);
+            $freshUrl = $mainSeoUrl->fresh();
+            $rawMeta = is_array($check->raw_meta) ? $check->raw_meta : [];
+            $auditMeta = is_array($rawMeta['audit'] ?? null) ? $rawMeta['audit'] : [];
+            $blockingReasons = is_array($auditMeta['blocking_reasons'] ?? null) ? $auditMeta['blocking_reasons'] : [];
+
+            $canonicalStatus = 'missing';
+            if (! empty($freshUrl->canonical_url)) {
+                $canonicalStatus = $check->canonical_matches ? 'valid' : 'mismatch';
+            }
+
+            $metaRobotsDisplay = $check->has_noindex
+                ? (! empty($auditMeta['noindex_source']) ? $auditMeta['noindex_source'].' (noindex)' : 'noindex')
+                : 'index, follow';
+
+            $issues = $blockingReasons;
+            if (! empty($freshUrl->blocking_reason) && ! in_array($freshUrl->blocking_reason, $issues, true)) {
+                $issues[] = $freshUrl->blocking_reason;
+            }
+            if ($check->index_status === 'deindexed') {
+                $issues[] = $check->diagnosis_summary ?: 'URL terdeteksi DE-INDEX dari Google!';
+            }
+
+            $isFailed = in_array($check->index_status, ['blocked_technical', 'deindexed'], true)
+                || $check->has_noindex
+                || ! $check->robots_allowed;
+
+            $updateData = [
+                'canonical_url' => $freshUrl->canonical_url,
+                'canonical_status' => $canonicalStatus,
+                'robots_txt_allowed' => (bool) $check->robots_allowed,
+                'meta_robots' => $metaRobotsDisplay,
+                'google_index_status' => $check->index_status,
+                'google_indexed_at' => $freshUrl->first_indexed_at ?? $website->google_indexed_at,
+                'seo_checked_at' => now(),
+                'seo_issues' => array_values(array_unique(array_filter($issues))),
+            ];
+
+            if ($check->http_status !== null) {
+                $updateData['http_status'] = $check->http_status;
+            }
+
+            if ($website->check_category === 'live_and_indexing') {
+                $updateData['login_status'] = $isFailed ? 'failed' : 'success';
+            }
+
+            $website->update($updateData);
+
+            return $website->fresh();
+        }
+
         $targetDisplay = parse_url($website->url, PHP_URL_HOST) ?: $website->name;
         $startNs = hrtime(true);
 

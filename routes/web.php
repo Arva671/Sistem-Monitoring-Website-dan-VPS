@@ -15,8 +15,9 @@ Route::get('/', [DashboardController::class, 'index'])->name('dashboard');
 Route::post('/dashboard/correlate', [DashboardController::class, 'correlate'])->name('dashboard.correlate');
 Route::get('/monitoring/status', [DashboardController::class, 'status'])->name('monitoring.status');
 
-// Manajemen Website
+// Manajemen Website (termasuk Live + Indexing SEO & GSC)
 Route::get('/websites', [WebsiteController::class, 'index'])->name('websites.index');
+Route::get('/websites/seo-export', [WebsiteController::class, 'exportSeo'])->name('websites.seo-export');
 Route::post('/websites', [WebsiteController::class, 'store'])->name('websites.store');
 Route::post('/websites/check-all', [WebsiteController::class, 'checkAll'])->name('websites.check-all');
 Route::put('/websites/{website}', [WebsiteController::class, 'update'])->whereNumber('website')->name('websites.update');
@@ -24,10 +25,14 @@ Route::delete('/websites/{website}', [WebsiteController::class, 'destroy'])->whe
 Route::post('/websites/{website}/check', [WebsiteController::class, 'check'])->whereNumber('website')->name('websites.check');
 Route::post('/websites/{website}/check-defacement', [WebsiteController::class, 'checkDefacement'])->whereNumber('website')->name('websites.check-defacement');
 Route::patch('/websites/{website}/maintenance', [WebsiteController::class, 'toggleMaintenance'])->whereNumber('website')->name('websites.maintenance');
+Route::post('/websites/{website}/test-gsc', [WebsiteController::class, 'testGsc'])->whereNumber('website')->name('websites.test-gsc');
+Route::post('/websites/{website}/sync-sitemap', [WebsiteController::class, 'syncSitemap'])->whereNumber('website')->name('websites.sync-sitemap');
+Route::post('/websites/{website}/seo-urls', [WebsiteController::class, 'storeSeoUrls'])->whereNumber('website')->name('websites.seo-urls.store');
+Route::post('/websites/{website}/check-seo-url/{seoUrl}', [WebsiteController::class, 'checkSeoUrl'])->whereNumber('website')->whereNumber('seoUrl')->name('websites.seo-urls.check');
 
-// SEO & Live Indexing Check
-Route::get('/seo', fn () => redirect()->route('seo.index'));
-Route::get('/seo-indexing', [SeoIndexingController::class, 'index'])->name('seo.index');
+// Redirect halaman SEO terpisah ke Manajemen Website (kategori Live + Indexing)
+Route::get('/seo', fn () => redirect()->route('websites.index', ['category' => 'live_and_indexing']));
+Route::get('/seo-indexing', fn () => redirect()->route('websites.index', ['category' => 'live_and_indexing']))->name('seo.index');
 Route::get('/seo-indexing/export', [SeoIndexingController::class, 'export'])->name('seo.export');
 Route::post('/seo-indexing/properties', [SeoIndexingController::class, 'storeProperty'])->name('seo.properties.store');
 Route::put('/seo-indexing/properties/{seoProperty}', [SeoIndexingController::class, 'updateProperty'])->whereNumber('seoProperty')->name('seo.properties.update');

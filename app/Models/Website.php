@@ -7,6 +7,7 @@ use App\Models\Concerns\HasMonitoringSchedule;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class Website extends Model
 {
@@ -87,6 +88,11 @@ class Website extends Model
     {
         return $this->hasMany(AlertHistory::class, 'target_id')
             ->where('target_type', 'website');
+    }
+
+    public function seoProperty(): HasOne
+    {
+        return $this->hasOne(SeoProperty::class, 'website_id');
     }
 
     public function isProblematic(): bool

@@ -186,11 +186,10 @@ class SeoIndexingWorkflowTest extends TestCase
         );
         $this->assertGreaterThanOrEqual(2, SeoIndexCheck::query()->count());
 
-        // 6. Search UI filter & CSV export
+        // 6. Separate /seo-indexing redirects to /websites?category=live_and_indexing & CSV export works
         $this
-            ->get(route('seo.index', ['search' => 'LAYANAN-WEB']))
-            ->assertOk()
-            ->assertSee('ardata.example.com/layanan-web');
+            ->get(route('seo.index'))
+            ->assertRedirect(route('websites.index', ['category' => 'live_and_indexing']));
 
         $exportResponse = $this->get(route('seo.export', ['status' => 'deindexed']));
         $exportResponse->assertOk();
