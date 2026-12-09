@@ -724,7 +724,7 @@ class AiDiagnosisService
             '{"has_correlation":true,"title":"Judul singkat pola korelasi (maks 8 kata)","root_cause":"Penjelasan 2-3 kalimat Bahasa Indonesia tentang akar masalah bersama dan hubungan antar target","priority_steps":["Langkah prioritas 1","Langkah prioritas 2","Langkah prioritas 3"]}',
         ]));
 
-        $decoded = $this->requestJsonFromDeepSeek($prompt, timeout: 12, maxTokens: 320);
+        $decoded = $this->requestJsonFromDeepSeek($prompt, timeout: 20, maxTokens: 650);
         if (! is_array($decoded)) {
             return [
                 'success' => false,
