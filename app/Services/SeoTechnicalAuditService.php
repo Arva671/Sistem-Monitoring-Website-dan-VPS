@@ -9,10 +9,16 @@ use Throwable;
 
 class SeoTechnicalAuditService
 {
+    public function __construct(
+        protected ?RobotsAndAiCrawlerService $robotsService = null
+    ) {
+        $this->robotsService ??= new RobotsAndAiCrawlerService;
+    }
+
     /**
      * Perform a complete technical SEO audit on a target URL:
-     * HTTP status, redirect chain, meta/header robots noindex, robots.txt, canonical,
-     * metadata, and optional sitemap membership.
+     * HTTP status, full redirect chain, meta/header robots directives, RFC 9309 robots.txt,
+     * HTML + HTTP Link canonical comparison, metadata lengths, and optional sitemap membership.
      *
      * @param  array<string, bool>|null  $sitemapLookup
      * @return array{
@@ -20,15 +26,25 @@ class SeoTechnicalAuditService
      *     final_url: string,
      *     is_redirected: bool,
      *     redirect_hops: int,
+     *     redirect_chain: array<int, array{step: int, url: string, status: int, location: string|null}>,
      *     robots_allowed: bool,
      *     robots_rule_detail: string|null,
+     *     header_robots: string|null,
      *     has_noindex: bool,
      *     has_nofollow: bool,
+     *     has_noarchive: bool,
+     *     has_nosnippet: bool,
      *     noindex_source: string|null,
      *     canonical_url: string|null,
+     *     html_canonical_url: string|null,
+     *     http_canonical_url: string|null,
+     *     canonical_status: string,
      *     canonical_matches: bool,
      *     in_sitemap: bool|null,
      *     title: string|null,
+     *     title_length: int,
+     *     meta_description: string|null,
+     *     description_length: int,
      *     has_meta_description: bool,
      *     is_indexable: bool,
      *     blocking_reasons: array<int, string>,
@@ -45,15 +61,24 @@ class SeoTechnicalAuditService
         $httpStatus = null;
         $finalUrl = $targetUrl;
         $isRedirected = false;
+        $redirectChain = [];
         $robotsAllowed = true;
         $robotsRuleDetail = null;
+        $headerRobotsRaw = null;
         $hasNoindex = false;
         $hasNofollow = false;
+        $hasNoarchive = false;
+        $hasNosnippet = false;
         $noindexSource = null;
+        $htmlCanonical = null;
+        $httpCanonical = null;
         $canonicalUrl = null;
+        $canonicalStatus = 'missing';
         $canonicalMatches = true;
         $title = null;
-        $hasMetaDescription = false;
+        $titleLength = 0;
+        $metaDescription = null;
+        $descriptionLength = 0;
         $errorMessage = null;
         $blockingReasons = [];
 
@@ -73,6 +98,13 @@ class SeoTechnicalAuditService
 
                 if (in_array($httpStatus, [301, 302, 303, 307, 308], true)) {
                     $location = trim((string) $response->header('Location', ''));
+                    $redirectChain[] = [
+                        'step' => $hop + 1,
+                        'url' => $currentUrl,
+                        'status' => $httpStatus,
+                        'location' => $location !== '' ? $location : null,
+                    ];
+
                     if ($location === '') {
                         $isRedirected = true;
                         $blockingReasons[] = sprintf('Halaman mengembalikan HTTP %d tanpa header Location.', $httpStatus);
@@ -97,7 +129,15 @@ class SeoTechnicalAuditService
                     continue;
                 }
 
+                $redirectChain[] = [
+                    'step' => $hop + 1,
+                    'url' => $currentUrl,
+                    'status' => $httpStatus,
+                    'location' => null,
+                ];
+
                 $headers = $response->headers();
+                $headerRobotsRaw = $this->extractRawHeader($headers, 'x-robots-tag');
                 $headerRobots = $this->parseHeaderRobots($headers);
                 if ($headerRobots['has_noindex']) {
                     $hasNoindex = true;
@@ -106,6 +146,14 @@ class SeoTechnicalAuditService
                 if ($headerRobots['has_nofollow']) {
                     $hasNofollow = true;
                 }
+                if ($headerRobots['has_noarchive']) {
+                    $hasNoarchive = true;
+                }
+                if ($headerRobots['has_nosnippet']) {
+                    $hasNosnippet = true;
+                }
+
+                $httpCanonical = $this->extractHttpCanonicalUrl($headers, $finalUrl);
 
                 if ($httpStatus >= 200 && $httpStatus < 300) {
                     $body = (string) $response->body();
@@ -123,19 +171,35 @@ class SeoTechnicalAuditService
                         if ($metaRobots['has_nofollow']) {
                             $hasNofollow = true;
                         }
+                        if ($metaRobots['has_noarchive']) {
+                            $hasNoarchive = true;
+                        }
+                        if ($metaRobots['has_nosnippet']) {
+                            $hasNosnippet = true;
+                        }
 
-                        $canonicalUrl = $this->extractCanonicalUrl($body, $headers, $finalUrl);
-                        if ($canonicalUrl !== null) {
-                            $canonicalMatches = $this->normalizeForComparison($canonicalUrl) === $this->normalizeForComparison($targetUrl);
-                            if (! $canonicalMatches) {
-                                $blockingReasons[] = sprintf('Tag canonical menunjuk ke URL lain (%s).', $canonicalUrl);
-                            }
+                        $htmlCanonical = $this->extractHtmlCanonicalUrl($body, $finalUrl);
+                        $canonicalUrl = $htmlCanonical ?? $httpCanonical;
+
+                        $canonicalCheck = $this->classifyCanonical($targetUrl, $htmlCanonical, $httpCanonical);
+                        $canonicalStatus = $canonicalCheck['status'];
+                        $canonicalMatches = $canonicalCheck['matches'];
+                        if (! $canonicalMatches && $canonicalCheck['reason'] !== null) {
+                            $blockingReasons[] = $canonicalCheck['reason'];
                         }
 
                         $title = $this->extractTitle($body);
-                        $hasMetaDescription = $this->hasMetaDescription($body);
+                        $titleLength = $title !== null ? mb_strlen($title) : 0;
+                        $metaDescription = $this->extractMetaDescription($body);
+                        $descriptionLength = $metaDescription !== null ? mb_strlen($metaDescription) : 0;
                     }
                 } else {
+                    $canonicalUrl = $httpCanonical;
+                    if ($httpCanonical !== null) {
+                        $canonicalCheck = $this->classifyCanonical($targetUrl, null, $httpCanonical);
+                        $canonicalStatus = $canonicalCheck['status'];
+                        $canonicalMatches = $canonicalCheck['matches'];
+                    }
                     $blockingReasons[] = sprintf('Halaman mengembalikan HTTP status %d (bukan 200 OK).', $httpStatus);
                 }
 
@@ -179,16 +243,26 @@ class SeoTechnicalAuditService
             'final_url' => $finalUrl,
             'is_redirected' => $isRedirected,
             'redirect_hops' => $hop,
+            'redirect_chain' => $redirectChain,
             'robots_allowed' => $robotsAllowed,
             'robots_rule_detail' => $robotsRuleDetail,
+            'header_robots' => $headerRobotsRaw,
             'has_noindex' => $hasNoindex,
             'has_nofollow' => $hasNofollow,
+            'has_noarchive' => $hasNoarchive,
+            'has_nosnippet' => $hasNosnippet,
             'noindex_source' => $noindexSource,
             'canonical_url' => $canonicalUrl,
+            'html_canonical_url' => $htmlCanonical,
+            'http_canonical_url' => $httpCanonical,
+            'canonical_status' => $canonicalStatus,
             'canonical_matches' => $canonicalMatches,
             'in_sitemap' => $inSitemap,
             'title' => $title,
-            'has_meta_description' => $hasMetaDescription,
+            'title_length' => $titleLength,
+            'meta_description' => $metaDescription,
+            'description_length' => $descriptionLength,
+            'has_meta_description' => $metaDescription !== null,
             'is_indexable' => $isIndexable,
             'blocking_reasons' => array_values(array_unique($blockingReasons)),
             'error_message' => $errorMessage,
@@ -256,121 +330,20 @@ class SeoTechnicalAuditService
     }
 
     /**
-     * Pure RFC 9309 robots.txt evaluator supporting Googlebot vs wildcard blocks,
-     * Allow/Disallow longest-match precedence, wildcards (*), and $ end anchors.
+     * Pure RFC 9309 robots.txt evaluator delegating cleanly to RobotsAndAiCrawlerService.
      *
      * @return array{allowed: bool, detail: string|null}
      */
     public function evaluateRobotsTxt(string $robotsTxt, string $pathWithQuery): array
     {
-        $lines = preg_split('/\r\n|\r|\n/', $robotsTxt) ?: [];
-
-        $groups = [];
-        $currentAgents = [];
-        $currentRules = [];
-        $seenRuleInGroup = false;
-
-        foreach ($lines as $rawLine) {
-            $commentPos = strpos($rawLine, '#');
-            $cleanLine = trim($commentPos !== false ? substr($rawLine, 0, $commentPos) : $rawLine);
-
-            if ($cleanLine === '' || ! str_contains($cleanLine, ':')) {
-                continue;
-            }
-
-            [$directiveRaw, $valueRaw] = explode(':', $cleanLine, 2);
-            $directive = strtolower(trim($directiveRaw));
-            $value = trim($valueRaw);
-
-            if ($directive === 'user-agent') {
-                if ($seenRuleInGroup && $currentAgents !== []) {
-                    $groups[] = ['agents' => $currentAgents, 'rules' => $currentRules];
-                    $currentAgents = [];
-                    $currentRules = [];
-                    $seenRuleInGroup = false;
-                }
-
-                $agent = strtolower($value);
-                if ($agent !== '') {
-                    $currentAgents[] = $agent;
-                }
-
-                continue;
-            }
-
-            if (in_array($directive, ['allow', 'disallow'], true) && $currentAgents !== []) {
-                $seenRuleInGroup = true;
-                if ($directive === 'disallow' && $value === '') {
-                    continue;
-                }
-
-                $currentRules[] = [
-                    'type' => $directive,
-                    'pattern' => $value,
-                ];
-            }
-        }
-
-        if ($currentAgents !== []) {
-            $groups[] = ['agents' => $currentAgents, 'rules' => $currentRules];
-        }
-
-        $googlebotRules = [];
-        $wildcardRules = [];
-
-        foreach ($groups as $group) {
-            if (in_array('googlebot', $group['agents'], true)) {
-                array_push($googlebotRules, ...$group['rules']);
-            } elseif (in_array('*', $group['agents'], true)) {
-                array_push($wildcardRules, ...$group['rules']);
-            }
-        }
-
-        $activeRules = $googlebotRules !== [] ? $googlebotRules : $wildcardRules;
-        if ($activeRules === []) {
-            return ['allowed' => true, 'detail' => null];
-        }
-
-        $bestMatch = null;
-        foreach ($activeRules as $rule) {
-            $pattern = $rule['pattern'];
-            if ($pattern === '') {
-                continue;
-            }
-
-            if (! $this->matchesRobotsPattern($pattern, $pathWithQuery)) {
-                continue;
-            }
-
-            $patternLen = strlen($pattern);
-            if (
-                $bestMatch === null
-                || $patternLen > $bestMatch['len']
-                || ($patternLen === $bestMatch['len'] && $rule['type'] === 'allow')
-            ) {
-                $bestMatch = [
-                    'type' => $rule['type'],
-                    'pattern' => $pattern,
-                    'len' => $patternLen,
-                ];
-            }
-        }
-
-        if ($bestMatch !== null && $bestMatch['type'] === 'disallow') {
-            return [
-                'allowed' => false,
-                'detail' => sprintf('Diblokir oleh robots.txt (Disallow: %s).', $bestMatch['pattern']),
-            ];
-        }
-
-        return ['allowed' => true, 'detail' => null];
+        return $this->robotsService->evaluateForAgent($robotsTxt, $pathWithQuery, 'Googlebot');
     }
 
     /**
-     * Parse X-Robots-Tag HTTP headers cleanly (supports bot-scoped directives like "googlebot: noindex").
+     * Parse X-Robots-Tag HTTP headers cleanly (supports noindex, nofollow, noarchive, nosnippet).
      *
      * @param  array<string, array<int, string>|string>  $headers
-     * @return array{has_noindex: bool, has_nofollow: bool}
+     * @return array{has_noindex: bool, has_nofollow: bool, has_noarchive: bool, has_nosnippet: bool}
      */
     public function parseHeaderRobots(array $headers): array
     {
@@ -387,6 +360,8 @@ class SeoTechnicalAuditService
 
         $hasNoindex = false;
         $hasNofollow = false;
+        $hasNoarchive = false;
+        $hasNosnippet = false;
 
         foreach ($values as $headerValue) {
             $segments = array_map('trim', explode(',', strtolower($headerValue)));
@@ -411,24 +386,34 @@ class SeoTechnicalAuditService
                 if (in_array('nofollow', $tokens, true) || in_array('none', $tokens, true)) {
                     $hasNofollow = true;
                 }
+                if (in_array('noarchive', $tokens, true)) {
+                    $hasNoarchive = true;
+                }
+                if (in_array('nosnippet', $tokens, true)) {
+                    $hasNosnippet = true;
+                }
             }
         }
 
         return [
             'has_noindex' => $hasNoindex,
             'has_nofollow' => $hasNofollow,
+            'has_noarchive' => $hasNoarchive,
+            'has_nosnippet' => $hasNosnippet,
         ];
     }
 
     /**
      * Parse <meta name="robots"> and <meta name="googlebot"> regardless of attribute ordering.
      *
-     * @return array{has_noindex: bool, has_nofollow: bool, tag_name: string|null}
+     * @return array{has_noindex: bool, has_nofollow: bool, has_noarchive: bool, has_nosnippet: bool, tag_name: string|null}
      */
     public function parseHtmlMetaRobots(string $html): array
     {
         $hasNoindex = false;
         $hasNofollow = false;
+        $hasNoarchive = false;
+        $hasNosnippet = false;
         $tagName = null;
 
         if (preg_match_all('/<meta\b[^>]*>/i', $html, $matches) > 0) {
@@ -456,12 +441,20 @@ class SeoTechnicalAuditService
                 if (in_array('nofollow', $tokens, true) || in_array('none', $tokens, true)) {
                     $hasNofollow = true;
                 }
+                if (in_array('noarchive', $tokens, true)) {
+                    $hasNoarchive = true;
+                }
+                if (in_array('nosnippet', $tokens, true)) {
+                    $hasNosnippet = true;
+                }
             }
         }
 
         return [
             'has_noindex' => $hasNoindex,
             'has_nofollow' => $hasNofollow,
+            'has_noarchive' => $hasNoarchive,
+            'has_nosnippet' => $hasNosnippet,
             'tag_name' => $tagName,
         ];
     }
@@ -472,6 +465,12 @@ class SeoTechnicalAuditService
      * @param  array<string, array<int, string>|string>  $headers
      */
     public function extractCanonicalUrl(string $html, array $headers, string $baseUrl): ?string
+    {
+        return $this->extractHtmlCanonicalUrl($html, $baseUrl)
+            ?? $this->extractHttpCanonicalUrl($headers, $baseUrl);
+    }
+
+    public function extractHtmlCanonicalUrl(string $html, string $baseUrl): ?string
     {
         if (preg_match_all('/<link\b[^>]*>/i', $html, $matches) > 0) {
             foreach ($matches[0] as $linkTag) {
@@ -492,6 +491,14 @@ class SeoTechnicalAuditService
             }
         }
 
+        return null;
+    }
+
+    /**
+     * @param  array<string, array<int, string>|string>  $headers
+     */
+    public function extractHttpCanonicalUrl(array $headers, string $baseUrl): ?string
+    {
         foreach ($headers as $key => $val) {
             if (strtolower((string) $key) !== 'link') {
                 continue;
@@ -509,7 +516,40 @@ class SeoTechnicalAuditService
     }
 
     /**
-     * Fetch and parse an XML sitemap (including nested <sitemapindex> feeds) safely.
+     * Classify canonical against target URL (valid self-referencing vs mismatch vs missing).
+     * Note: checks exact normalized string equality (preserving trailing slash distinction on non-root paths).
+     *
+     * @return array{status: string, matches: bool, reason: string|null}
+     */
+    protected function classifyCanonical(string $targetUrl, ?string $htmlCanonical, ?string $httpCanonical): array
+    {
+        if ($htmlCanonical === null && $httpCanonical === null) {
+            return ['status' => 'missing', 'matches' => true, 'reason' => null];
+        }
+
+        $targetStrict = $this->normalizeCanonicalStrict($targetUrl);
+
+        if ($htmlCanonical !== null && $this->normalizeCanonicalStrict($htmlCanonical) !== $targetStrict) {
+            return [
+                'status' => 'mismatch',
+                'matches' => false,
+                'reason' => sprintf('Tag HTML canonical menunjuk ke URL lain (%s).', $htmlCanonical),
+            ];
+        }
+
+        if ($httpCanonical !== null && $this->normalizeCanonicalStrict($httpCanonical) !== $targetStrict) {
+            return [
+                'status' => 'mismatch',
+                'matches' => false,
+                'reason' => sprintf('HTTP Header Link canonical menunjuk ke URL lain (%s).', $httpCanonical),
+            ];
+        }
+
+        return ['status' => 'valid', 'matches' => true, 'reason' => null];
+    }
+
+    /**
+     * Fetch and parse an XML sitemap (including nested <sitemapindex> feeds & .xml.gz) safely.
      *
      * @return array<int, string>
      */
@@ -530,9 +570,13 @@ class SeoTechnicalAuditService
      */
     public function parseSitemapXml(string $xmlContent): array
     {
+        $decoded = str_starts_with($xmlContent, "\x1f\x8b")
+            ? (@gzdecode($xmlContent) ?: $xmlContent)
+            : $xmlContent;
+
         $previous = libxml_use_internal_errors(true);
         try {
-            $xml = simplexml_load_string($xmlContent, SimpleXMLElement::class, LIBXML_NONET | LIBXML_NOCDATA);
+            $xml = simplexml_load_string($decoded, SimpleXMLElement::class, LIBXML_NONET | LIBXML_NOCDATA);
             if (! $xml instanceof SimpleXMLElement) {
                 return ['type' => 'invalid', 'urls' => []];
             }
@@ -575,7 +619,7 @@ class SeoTechnicalAuditService
     }
 
     /**
-     * Normalize URL for accurate SEO equality comparison (scheme/host/path/query).
+     * Normalize URL for general comparison (scheme/host/path/query).
      */
     public function normalizeForComparison(string $url): string
     {
@@ -599,6 +643,28 @@ class SeoTechnicalAuditService
             }
         }
 
+        $query = isset($parts['query']) && $parts['query'] !== '' ? '?'.$parts['query'] : '';
+
+        return $scheme.'://'.$host.$portSuffix.$path.$query;
+    }
+
+    /**
+     * Strict canonical equality preserving non-root trailing slashes.
+     */
+    protected function normalizeCanonicalStrict(string $url): string
+    {
+        $parts = parse_url(trim($url));
+        if (! is_array($parts) || empty($parts['host'])) {
+            return strtolower(trim($url));
+        }
+
+        $scheme = strtolower((string) ($parts['scheme'] ?? 'https'));
+        $host = strtolower((string) $parts['host']);
+        $port = isset($parts['port']) ? (int) $parts['port'] : null;
+        $portSuffix = ($port !== null && ! (($scheme === 'http' && $port === 80) || ($scheme === 'https' && $port === 443)))
+            ? ':'.$port
+            : '';
+        $path = isset($parts['path']) && $parts['path'] !== '' ? $parts['path'] : '/';
         $query = isset($parts['query']) && $parts['query'] !== '' ? '?'.$parts['query'] : '';
 
         return $scheme.'://'.$host.$portSuffix.$path.$query;
@@ -659,19 +725,21 @@ class SeoTechnicalAuditService
         }
     }
 
-    protected function matchesRobotsPattern(string $pattern, string $pathWithQuery): bool
+    /**
+     * @param  array<string, array<int, string>|string>  $headers
+     */
+    protected function extractRawHeader(array $headers, string $headerName): ?string
     {
-        $endsWithDollar = str_ends_with($pattern, '$');
-        $raw = $endsWithDollar ? substr($pattern, 0, -1) : $pattern;
+        foreach ($headers as $key => $val) {
+            if (strtolower((string) $key) === strtolower($headerName)) {
+                $joined = is_array($val) ? implode(', ', $val) : (string) $val;
+                $trimmed = trim($joined);
 
-        $segments = explode('*', $raw);
-        $escapedSegments = array_map(
-            static fn (string $seg): string => preg_quote($seg, '#'),
-            $segments
-        );
-        $regex = '#^'.implode('.*', $escapedSegments).($endsWithDollar ? '$' : '').'#';
+                return $trimmed !== '' ? mb_substr($trimmed, 0, 250) : null;
+            }
+        }
 
-        return preg_match($regex, $pathWithQuery) === 1;
+        return null;
     }
 
     protected function extractHtmlAttribute(string $tagHtml, string $attribute): ?string
@@ -695,20 +763,21 @@ class SeoTechnicalAuditService
         return null;
     }
 
-    protected function hasMetaDescription(string $html): bool
+    protected function extractMetaDescription(string $html): ?string
     {
         if (preg_match_all('/<meta\b[^>]*>/i', $html, $matches) > 0) {
             foreach ($matches[0] as $metaTag) {
                 $name = $this->extractHtmlAttribute($metaTag, 'name');
                 if ($name !== null && strtolower(trim($name)) === 'description') {
                     $content = $this->extractHtmlAttribute($metaTag, 'content');
+                    $clean = $content !== null ? trim(preg_replace('/\s+/', ' ', $content) ?? $content) : '';
 
-                    return $content !== null && trim($content) !== '';
+                    return $clean !== '' ? $clean : null;
                 }
             }
         }
 
-        return false;
+        return null;
     }
 
     protected function resolveRelativeUrl(string $baseUrl, string $location): string

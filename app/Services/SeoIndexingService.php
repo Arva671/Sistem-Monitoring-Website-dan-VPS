@@ -13,77 +13,39 @@ use Throwable;
 
 class SeoIndexingService
 {
+    protected RobotsAndAiCrawlerService $robotsService;
+
+    protected SitemapWatcherService $sitemapWatcher;
+
+    protected CoreWebVitalsService $cwvService;
+
+    protected SeoAlertService $seoAlertService;
+
     public function __construct(
         protected SeoTechnicalAuditService $technicalAuditService,
         protected GoogleSearchConsoleService $gscService,
         protected SerperSearchService $serperService,
         protected FonnteService $fonnteService,
-        protected IncidentService $incidentService
-    ) {}
+        protected IncidentService $incidentService,
+        ?RobotsAndAiCrawlerService $robotsService = null,
+        ?SitemapWatcherService $sitemapWatcher = null,
+        ?CoreWebVitalsService $cwvService = null,
+        ?SeoAlertService $seoAlertService = null
+    ) {
+        $this->robotsService = $robotsService ?? new RobotsAndAiCrawlerService;
+        $this->sitemapWatcher = $sitemapWatcher ?? new SitemapWatcherService($this->technicalAuditService);
+        $this->seoAlertService = $seoAlertService ?? new SeoAlertService($this->fonnteService);
+        $this->cwvService = $cwvService ?? new CoreWebVitalsService($this->seoAlertService);
+    }
 
     /**
-     * Sync URLs from an SEO property's sitemap.xml (supporting nested sitemapindex feeds).
+     * Sync URLs from an SEO property's sitemap.xml (nested sitemapindex, urlset, or .xml.gz).
      *
-     * @return array{imported: int, updated: int, total_found: int, error: string|null}
+     * @return array{imported: int, updated: int, removed: int, total_found: int, error: string|null}
      */
     public function syncSitemap(SeoProperty $property): array
     {
-        $sitemapUrl = trim((string) ($property->sitemap_url ?: rtrim($property->base_url, '/').'/sitemap.xml'));
-        $urls = $this->technicalAuditService->fetchSitemapUrls($sitemapUrl);
-
-        if ($urls === []) {
-            return [
-                'imported' => 0,
-                'updated' => 0,
-                'total_found' => 0,
-                'error' => sprintf('Tidak ada URL ditemukan pada sitemap %s (atau sitemap tidak dapat diakses).', $sitemapUrl),
-            ];
-        }
-
-        $imported = 0;
-        $updated = 0;
-
-        foreach ($urls as $rawUrl) {
-            $normalizedUrl = SeoUrl::normalizeStoredUrl($rawUrl);
-            $urlHash = SeoUrl::makeUrlHash($normalizedUrl);
-
-            $existing = SeoUrl::query()
-                ->where('seo_property_id', $property->id)
-                ->where('url_hash', $urlHash)
-                ->first();
-
-            if ($existing) {
-                if (! $existing->in_sitemap) {
-                    $existing->update(['in_sitemap' => true]);
-                    $updated++;
-                }
-
-                continue;
-            }
-
-            SeoUrl::query()->create([
-                'seo_property_id' => $property->id,
-                'url' => $normalizedUrl,
-                'url_hash' => $urlHash,
-                'source' => 'sitemap',
-                'index_status' => 'pending',
-                'is_indexable' => true,
-                'in_sitemap' => true,
-            ]);
-            $imported++;
-        }
-
-        $property->update([
-            'sitemap_url' => $property->sitemap_url ?: $sitemapUrl,
-            'last_synced_at' => now(),
-        ]);
-
-        return [
-            'imported' => $imported,
-            'updated' => $updated,
-            'total_found' => count($urls),
-            'error' => null,
-        ];
+        return $this->sitemapWatcher->syncPropertySitemap($property);
     }
 
     /**
@@ -199,10 +161,21 @@ class SeoIndexingService
      */
     public function checkUrl(SeoUrl $seoUrl, ?array $sitemapLookup = null): SeoIndexCheck
     {
-        $property = $seoUrl->property()->firstOrFail();
+        $property = $seoUrl->property()->with('website')->firstOrFail();
         $previousStatus = (string) $seoUrl->index_status;
+        $previousCheck = $seoUrl->latestCheck()->first();
+        $previousCanonicalStatus = $previousCheck?->canonical_status;
 
         $audit = $this->technicalAuditService->auditUrl($seoUrl->url, $sitemapLookup);
+        $robotsSnapshotResult = $this->robotsService->syncPropertySnapshot($property, $seoUrl->url);
+        if ($robotsSnapshotResult['newly_blocked_bots'] !== []) {
+            $this->seoAlertService->notifyRobotsAndAiCrawlerRegression(
+                $property,
+                $robotsSnapshotResult['newly_blocked_bots'],
+                $property->website
+            );
+        }
+
         $methodUsed = $this->resolveMethodForProperty($property, $audit);
 
         $gscResult = null;
@@ -233,11 +206,20 @@ class SeoIndexingService
             'is_indexable' => $decision['is_indexable'],
             'blocking_reason' => $decision['blocking_reason'],
             'canonical_url' => $decision['canonical_url'],
+            'http_canonical_url' => $audit['http_canonical_url'] ?? null,
+            'header_robots' => $audit['header_robots'] ?? null,
+            'meta_title' => $audit['title'] ?? null,
+            'title_length' => (int) ($audit['title_length'] ?? 0),
+            'meta_description' => $audit['meta_description'] ?? null,
+            'description_length' => (int) ($audit['description_length'] ?? 0),
+            'redirect_chain' => $audit['redirect_chain'] ?? [],
             'in_sitemap' => $resolvedSitemapMembership,
             'first_indexed_at' => $firstIndexedAt,
             'last_crawl_time' => $decision['last_crawl_time'],
             'last_checked_at' => now(),
         ]);
+
+        $canonicalStatus = $audit['canonical_status'] ?? ($decision['canonical_matches'] ? 'valid' : 'mismatch');
 
         $check = SeoIndexCheck::query()->create([
             'seo_url_id' => $seoUrl->id,
@@ -248,6 +230,7 @@ class SeoIndexingService
             'robots_allowed' => $audit['robots_allowed'],
             'has_noindex' => $audit['has_noindex'],
             'canonical_matches' => $decision['canonical_matches'],
+            'canonical_status' => $canonicalStatus,
             'coverage_state' => $decision['coverage_state'],
             'diagnosis_summary' => $decision['diagnosis_summary'],
             'recommended_action' => $decision['recommended_action'],
@@ -256,9 +239,20 @@ class SeoIndexingService
                     'final_url' => $audit['final_url'],
                     'is_redirected' => $audit['is_redirected'],
                     'redirect_hops' => $audit['redirect_hops'],
+                    'redirect_chain' => $audit['redirect_chain'] ?? [],
                     'noindex_source' => $audit['noindex_source'],
+                    'has_nofollow' => $audit['has_nofollow'] ?? false,
+                    'has_noarchive' => $audit['has_noarchive'] ?? false,
+                    'has_nosnippet' => $audit['has_nosnippet'] ?? false,
+                    'header_robots' => $audit['header_robots'] ?? null,
+                    'html_canonical_url' => $audit['html_canonical_url'] ?? $audit['canonical_url'],
+                    'http_canonical_url' => $audit['http_canonical_url'] ?? null,
+                    'canonical_status' => $canonicalStatus,
                     'robots_rule_detail' => $audit['robots_rule_detail'],
                     'title' => $audit['title'],
+                    'title_length' => $audit['title_length'] ?? 0,
+                    'meta_description' => $audit['meta_description'] ?? null,
+                    'description_length' => $audit['description_length'] ?? 0,
                     'has_meta_description' => $audit['has_meta_description'],
                     'blocking_reasons' => $audit['blocking_reasons'],
                 ],
@@ -280,7 +274,14 @@ class SeoIndexingService
             'checked_at' => now(),
         ]);
 
-        $this->dispatchCriticalAlertIfNeeded($seoUrl->fresh(), $check, $previousStatus, $audit);
+        $this->seoAlertService->notifyIndexOrTechnicalRegression(
+            $seoUrl->fresh(),
+            $check,
+            $previousStatus,
+            $previousCanonicalStatus,
+            $audit,
+            $property->website
+        );
 
         return $check;
     }

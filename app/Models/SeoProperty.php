@@ -22,10 +22,16 @@ class SeoProperty extends Model
         'preferred_method',
         'gsc_service_account_json',
         'is_active',
+        'monitor_cwv',
         'check_interval_minutes',
         'daily_gsc_quota_used',
         'quota_reset_date',
+        'robots_txt_hash',
+        'robots_txt_snapshot',
+        'robots_checked_at',
         'last_synced_at',
+        'last_gsc_synced_at',
+        'last_cwv_checked_at',
     ];
 
     protected $hidden = [
@@ -41,10 +47,15 @@ class SeoProperty extends Model
             'website_id' => 'integer',
             'gsc_service_account_json' => SafeEncryptedString::class,
             'is_active' => 'boolean',
+            'monitor_cwv' => 'boolean',
             'check_interval_minutes' => 'integer',
             'daily_gsc_quota_used' => 'integer',
             'quota_reset_date' => 'date',
+            'robots_txt_snapshot' => 'array',
+            'robots_checked_at' => 'datetime',
             'last_synced_at' => 'datetime',
+            'last_gsc_synced_at' => 'datetime',
+            'last_cwv_checked_at' => 'datetime',
         ];
     }
 
@@ -61,6 +72,16 @@ class SeoProperty extends Model
     public function urls(): HasMany
     {
         return $this->hasMany(SeoUrl::class, 'seo_property_id');
+    }
+
+    public function gscDailyMetrics(): HasMany
+    {
+        return $this->hasMany(SeoGscDailyMetric::class, 'seo_property_id');
+    }
+
+    public function cwvChecks(): HasMany
+    {
+        return $this->hasMany(SeoCwvCheck::class, 'seo_property_id');
     }
 
     public function hasGscCredentials(): bool

@@ -34,6 +34,22 @@ class WebsiteResource extends JsonResource
         }
         $latestSeoCheck = ($mainSeoUrl && $mainSeoUrl->relationLoaded('latestCheck')) ? $mainSeoUrl->latestCheck : null;
 
+        $robotsSnapshot = $seoProp && is_array($seoProp->robots_txt_snapshot) ? $seoProp->robots_txt_snapshot : null;
+        $robotsBots = is_array($robotsSnapshot['bots'] ?? null) ? $robotsSnapshot['bots'] : [];
+        $aiBlockedCount = 0;
+        foreach ($robotsBots as $botInfo) {
+            if (($botInfo['group'] ?? '') === 'ai' && ($botInfo['status'] ?? '') === 'blocked') {
+                $aiBlockedCount++;
+            }
+        }
+
+        $latestMobileCwv = ($seoProp && $seoProp->relationLoaded('cwvChecks'))
+            ? $seoProp->cwvChecks->where('strategy', 'mobile')->sortByDesc('checked_at')->first()
+            : null;
+        $sitemapRemovedCount = ($seoProp && $seoProp->relationLoaded('urls'))
+            ? $seoProp->urls->where('is_removed_from_sitemap', true)->count()
+            : 0;
+
         return [
             'id' => $this->id,
             'name' => $this->name,
@@ -70,6 +86,12 @@ class WebsiteResource extends JsonResource
             'daily_gsc_quota_used' => $seoProp ? (int) $seoProp->daily_gsc_quota_used : 0,
             'remaining_gsc_quota' => $seoProp ? $seoProp->remainingDailyGscQuota() : 2000,
             'seo_urls_count' => $seoProp && $seoProp->relationLoaded('urls') ? $seoProp->urls->count() : 0,
+            'monitor_cwv' => (bool) ($seoProp?->monitor_cwv ?? false),
+            'cwv_mobile_score' => $latestMobileCwv?->performance_score,
+            'cwv_mobile_status' => $latestMobileCwv?->overall_status,
+            'has_llms_txt' => $robotsSnapshot ? (bool) ($robotsSnapshot['has_llms_txt'] ?? false) : null,
+            'ai_blocked_count' => $aiBlockedCount,
+            'sitemap_removed_count' => $sitemapRemovedCount,
             'seo_method_used' => $latestSeoCheck?->method_used,
             'seo_index_status' => $mainSeoUrl?->index_status ?? $this->google_index_status ?? 'pending',
             'seo_coverage_state' => $mainSeoUrl?->coverage_state,

@@ -105,6 +105,7 @@ class StoreWebsiteRequest extends FormRequest
             'gsc_service_account_file' => ['nullable', 'file', 'max:512'],
             'gsc_service_account_json' => ['nullable', 'string', 'max:32768'],
             'clear_gsc_json' => ['sometimes', 'boolean'],
+            'monitor_cwv' => ['sometimes', 'boolean'],
         ];
     }
 

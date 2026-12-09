@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\SeoGscDailyMetric;
 use App\Models\SeoProperty;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Cache;
@@ -174,6 +175,169 @@ class GoogleSearchConsoleService
             'success' => false,
             'message' => $result['error'] ?: 'Gagal memverifikasi akses properti GSC.',
         ];
+    }
+
+    /**
+     * Pull 28-day daily Search Analytics performance metrics (clicks, impressions, CTR, position)
+     * from the official Google Search Console API and persist to seo_gsc_daily_metrics.
+     *
+     * @return array{
+     *     ok: bool,
+     *     http_status: int|null,
+     *     synced_days: int,
+     *     total_clicks: int,
+     *     total_impressions: int,
+     *     avg_ctr: float,
+     *     avg_position: float,
+     *     error: string|null
+     * }
+     */
+    public function syncSearchAnalyticsTrends(SeoProperty $property, int $days = 28): array
+    {
+        if (! $property->hasGscCredentials()) {
+            return [
+                'ok' => false,
+                'http_status' => null,
+                'synced_days' => 0,
+                'total_clicks' => 0,
+                'total_impressions' => 0,
+                'avg_ctr' => 0.0,
+                'avg_position' => 0.0,
+                'error' => 'Kredensial Service Account JSON atau Site URL GSC belum dikonfigurasi.',
+            ];
+        }
+
+        $days = max(1, min(90, $days));
+        $endDate = now()->timezone('UTC')->subDay()->toDateString();
+        $startDate = now()->timezone('UTC')->subDays($days)->toDateString();
+
+        try {
+            $credentials = $this->parseServiceAccountJson((string) $property->gsc_service_account_json);
+            $accessToken = $this->getAccessToken($credentials);
+            $encodedSiteUrl = rawurlencode(trim((string) $property->gsc_site_url));
+            $endpoint = sprintf('https://www.googleapis.com/webmasters/v3/sites/%s/searchAnalytics/query', $encodedSiteUrl);
+
+            $response = Http::timeout(15)
+                ->connectTimeout(8)
+                ->withToken($accessToken)
+                ->acceptJson()
+                ->post($endpoint, [
+                    'startDate' => $startDate,
+                    'endDate' => $endDate,
+                    'dimensions' => ['date'],
+                    'rowLimit' => $days,
+                ]);
+
+            $status = $response->status();
+            $payload = $response->json();
+
+            if ($status === 403) {
+                return [
+                    'ok' => false,
+                    'http_status' => 403,
+                    'synced_days' => 0,
+                    'total_clicks' => 0,
+                    'total_impressions' => 0,
+                    'avg_ctr' => 0.0,
+                    'avg_position' => 0.0,
+                    'error' => sprintf(
+                        'Akses GSC Search Analytics ditolak (403). Pastikan email %s memiliki akses di properti "%s".',
+                        $credentials['client_email'],
+                        $property->gsc_site_url
+                    ),
+                ];
+            }
+
+            if ($status === 429) {
+                return [
+                    'ok' => false,
+                    'http_status' => 429,
+                    'synced_days' => 0,
+                    'total_clicks' => 0,
+                    'total_impressions' => 0,
+                    'avg_ctr' => 0.0,
+                    'avg_position' => 0.0,
+                    'error' => 'Rate limit GSC Search Analytics tercapai (429 Too Many Requests).',
+                ];
+            }
+
+            if (! $response->successful() || ! is_array($payload)) {
+                $msg = is_array($payload) && isset($payload['error']['message'])
+                    ? (string) $payload['error']['message']
+                    : 'GSC Search Analytics API mengembalikan HTTP '.$status;
+
+                return [
+                    'ok' => false,
+                    'http_status' => $status,
+                    'synced_days' => 0,
+                    'total_clicks' => 0,
+                    'total_impressions' => 0,
+                    'avg_ctr' => 0.0,
+                    'avg_position' => 0.0,
+                    'error' => $msg,
+                ];
+            }
+
+            $rows = is_array($payload['rows'] ?? null) ? $payload['rows'] : [];
+            $synced = 0;
+            $totalClicks = 0;
+            $totalImpressions = 0;
+            $positionSum = 0.0;
+
+            foreach ($rows as $row) {
+                $date = isset($row['keys'][0]) ? trim((string) $row['keys'][0]) : '';
+                if ($date === '') {
+                    continue;
+                }
+
+                $clicks = (int) ($row['clicks'] ?? 0);
+                $impressions = (int) ($row['impressions'] ?? 0);
+                $ctr = round((float) ($row['ctr'] ?? 0), 6);
+                $position = round((float) ($row['position'] ?? 0), 2);
+
+                SeoGscDailyMetric::query()->updateOrCreate(
+                    [
+                        'seo_property_id' => $property->id,
+                        'metric_date' => $date,
+                    ],
+                    [
+                        'clicks' => $clicks,
+                        'impressions' => $impressions,
+                        'ctr' => $ctr,
+                        'position' => $position,
+                    ]
+                );
+
+                $synced++;
+                $totalClicks += $clicks;
+                $totalImpressions += $impressions;
+                $positionSum += $position;
+            }
+
+            $property->update(['last_gsc_synced_at' => now()]);
+
+            return [
+                'ok' => true,
+                'http_status' => $status,
+                'synced_days' => $synced,
+                'total_clicks' => $totalClicks,
+                'total_impressions' => $totalImpressions,
+                'avg_ctr' => $totalImpressions > 0 ? round($totalClicks / $totalImpressions, 4) : 0.0,
+                'avg_position' => $synced > 0 ? round($positionSum / $synced, 2) : 0.0,
+                'error' => null,
+            ];
+        } catch (Throwable $e) {
+            return [
+                'ok' => false,
+                'http_status' => null,
+                'synced_days' => 0,
+                'total_clicks' => 0,
+                'total_impressions' => 0,
+                'avg_ctr' => 0.0,
+                'avg_position' => 0.0,
+                'error' => 'Gagal menghubungi GSC Search Analytics API: '.$e->getMessage(),
+            ];
+        }
     }
 
     /**

@@ -27,6 +27,8 @@ Route::post('/websites/{website}/check-defacement', [WebsiteController::class, '
 Route::patch('/websites/{website}/maintenance', [WebsiteController::class, 'toggleMaintenance'])->whereNumber('website')->name('websites.maintenance');
 Route::post('/websites/{website}/test-gsc', [WebsiteController::class, 'testGsc'])->whereNumber('website')->name('websites.test-gsc');
 Route::post('/websites/{website}/sync-sitemap', [WebsiteController::class, 'syncSitemap'])->whereNumber('website')->name('websites.sync-sitemap');
+Route::post('/websites/{website}/sync-gsc-trends', [WebsiteController::class, 'syncGscTrends'])->whereNumber('website')->name('websites.sync-gsc-trends');
+Route::post('/websites/{website}/check-cwv', [WebsiteController::class, 'checkCwv'])->whereNumber('website')->name('websites.check-cwv');
 Route::post('/websites/{website}/seo-urls', [WebsiteController::class, 'storeSeoUrls'])->whereNumber('website')->name('websites.seo-urls.store');
 Route::post('/websites/{website}/check-seo-url/{seoUrl}', [WebsiteController::class, 'checkSeoUrl'])->whereNumber('website')->whereNumber('seoUrl')->name('websites.seo-urls.check');
 

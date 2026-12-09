@@ -472,6 +472,9 @@ Alpine.data('websitePage', (config = {}) => ({
   gscClientEmail: config.old?.gsc_client_email || '',
   gscServiceAccountJson: '',
   clearGscJson: false,
+  monitorCwv: Boolean(config.old?.monitor_cwv),
+  showGscAdvanced: Boolean(config.old?.gsc_site_url || config.old?.has_gsc_credentials),
+  showGscJsonPaste: false,
   interval: Number(config.old?.check_interval_minutes || 5),
   showPassword: false,
   isSubmitting: false,
@@ -480,6 +483,7 @@ Alpine.data('websitePage', (config = {}) => ({
   isDeleting: false,
 
   debugLog: null,
+  seoTab: 'indexability',
   aiLogsCache: {},
   isAnalyzing: false,
   isResolving: false,
@@ -510,6 +514,9 @@ Alpine.data('websitePage', (config = {}) => ({
     this.gscClientEmail = '';
     this.gscServiceAccountJson = '';
     this.clearGscJson = false;
+    this.monitorCwv = false;
+    this.showGscAdvanced = false;
+    this.showGscJsonPaste = false;
     this.interval = 5;
     this.showPassword = false;
     this.isSubmitting = false;
@@ -534,6 +541,9 @@ Alpine.data('websitePage', (config = {}) => ({
     this.gscClientEmail = website.gsc_client_email || '';
     this.gscServiceAccountJson = '';
     this.clearGscJson = false;
+    this.monitorCwv = Boolean(website.monitor_cwv);
+    this.showGscAdvanced = Boolean(website.gsc_site_url || website.has_gsc_credentials);
+    this.showGscJsonPaste = false;
     this.interval = Number(website.check_interval_minutes || 5);
     this.showPassword = false;
     this.isSubmitting = false;
@@ -559,10 +569,44 @@ Alpine.data('websitePage', (config = {}) => ({
     this.isAnalyzing = false;
     this.isResolving = false;
     this.isRechecking = false;
+    this.seoTab = 'indexability';
     this.debugLog =
       logPayload?.id && this.aiLogsCache[logPayload.id]
         ? this.aiLogsCache[logPayload.id]
         : logPayload;
+  },
+
+  buildGscChart(series) {
+    const list = Array.isArray(series) ? series : [];
+    const width = 420;
+    const height = 128;
+    const padX = 12;
+    const padY = 14;
+    const plotW = width - padX * 2;
+    const plotH = height - padY * 2;
+
+    if (list.length === 0) {
+      return { clicksPath: '', impressionsPath: '', dots: [] };
+    }
+
+    const maxClicks = Math.max(1, ...list.map((d) => Number(d.clicks || 0)));
+    const maxImpr = Math.max(1, ...list.map((d) => Number(d.impressions || 0)));
+
+    const toPoints = (key, maxVal) => list.map((item, idx) => {
+      const x = list.length === 1 ? padX + plotW / 2 : padX + (idx / (list.length - 1)) * plotW;
+      const y = padY + plotH - (Number(item[key] || 0) / maxVal) * plotH;
+      return { x: Number(x.toFixed(1)), y: Number(y.toFixed(1)), val: Number(item[key] || 0), label: item.label };
+    });
+
+    const clickPts = toPoints('clicks', maxClicks);
+    const imprPts = toPoints('impressions', maxImpr);
+    const toPath = (pts) => pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ');
+
+    return {
+      clicksPath: toPath(clickPts),
+      impressionsPath: toPath(imprPts),
+      dots: clickPts,
+    };
   },
 
   closeDebug() {

@@ -46,6 +46,11 @@ return [
         'endpoint' => env('SERPAPI_ENDPOINT', 'https://serpapi.com/search.json'),
     ],
 
+    'pagespeed' => [
+        'key' => env('PAGESPEED_API_KEY'),
+        'endpoint' => env('PAGESPEED_ENDPOINT', 'https://www.googleapis.com/pagespeedonline/v5/runPagespeed'),
+    ],
+
     'cron' => [
         'secret' => env('CRON_SECRET'),
     ],

@@ -22,3 +22,11 @@ Schedule::command('monitor:prune-logs --days=30')
 Schedule::command('seo:check-indexing --limit=50')
     ->hourly()
     ->withoutOverlapping(20);
+
+Schedule::command('seo:run-audit --limit=50')
+    ->hourly()
+    ->withoutOverlapping(20);
+
+Schedule::command('seo:sync-gsc-cwv')
+    ->dailyAt('03:15')
+    ->withoutOverlapping(30);

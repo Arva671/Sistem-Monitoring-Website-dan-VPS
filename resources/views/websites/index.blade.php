@@ -34,6 +34,7 @@
             'preferred_method' => old('preferred_method', 'auto'),
             'has_gsc_credentials' => (bool) old('_has_gsc_credentials', false),
             'gsc_client_email' => old('_gsc_client_email', ''),
+            'monitor_cwv' => (bool) old('monitor_cwv', false),
         ],
     ];
 @endphp
@@ -279,8 +280,26 @@
                                         @if(count($auditChips) > 0)
                                             <span class="cell-sub mono">{{ implode(' • ', $auditChips) }}</span>
                                         @endif
-                                        @if(!empty($website['has_gsc_credentials']))
-                                            <span class="cell-sub mono">GSC {{ $website['daily_gsc_quota_used'] ?? 0 }}/2000</span>
+                                        @php
+                                            $extraChips = [];
+                                            if (($website['ai_blocked_count'] ?? 0) > 0) {
+                                                $extraChips[] = 'AI Blokir: '.$website['ai_blocked_count'].' bot';
+                                            }
+                                            if ($website['has_llms_txt'] === true) {
+                                                $extraChips[] = 'llms.txt ✓';
+                                            }
+                                            if (($website['cwv_mobile_score'] ?? null) !== null) {
+                                                $extraChips[] = 'CWV '.$website['cwv_mobile_score'];
+                                            }
+                                            if (($website['sitemap_removed_count'] ?? 0) > 0) {
+                                                $extraChips[] = 'Sitemap -'.$website['sitemap_removed_count'];
+                                            }
+                                            if (!empty($website['has_gsc_credentials'])) {
+                                                $extraChips[] = 'GSC '.($website['daily_gsc_quota_used'] ?? 0).'/2000';
+                                            }
+                                        @endphp
+                                        @if(count($extraChips) > 0)
+                                            <span class="cell-sub mono">{{ implode(' • ', $extraChips) }}</span>
                                         @endif
                                     @elseif($website['check_category'] !== 'live_and_system' || $website['login_status'] === 'na')
                                         <span class="badge tone-neutral">
@@ -736,95 +755,143 @@
                                     <path d="m20 20-3.5-3.5"></path>
                                     <path d="M8.5 11.2 10.2 13l3.3-3.6"></path>
                                 </svg>
-                                Konfigurasi Live Indexing SEO &amp; Google Search Console (GSC API)
+                                Pengaturan Audit SEO &amp; Live Indexing
                             </h3>
 
-                            <div class="form-grid">
-                                <label class="field">
-                                    <span>GSC Site URL (Opsional)</span>
-                                    <input
-                                        type="text"
-                                        name="gsc_site_url"
-                                        class="mono"
-                                        :disabled="checkCategory !== 'live_and_indexing'"
-                                        placeholder="sc-domain:domainanda.com atau https://domainanda.com/"
-                                        x-model="gscSiteUrl"
-                                    />
-                                </label>
-
-                                <label class="field">
-                                    <span>URL Sitemap XML (Opsional)</span>
-                                    <input
-                                        type="url"
-                                        name="sitemap_url"
-                                        class="mono"
-                                        :disabled="checkCategory !== 'live_and_indexing'"
-                                        placeholder="https://domainanda.com/sitemap.xml"
-                                        x-model="sitemapUrl"
-                                    />
-                                </label>
+                            <div class="seo-modal-intro">
+                                <span class="badge tone-ok" style="font-size: 10px;">Otomatis Aktif</span>
+                                <span>HTTP &amp; Redirect • Meta Noindex • Canonical • Robots.txt &amp; AI Crawlers • deteksi <code>llms.txt</code></span>
                             </div>
 
                             <label class="field">
-                                <span>Metode Verifikasi Indexing</span>
-                                <span class="select-wrap" style="width: 100%;">
-                                    <select
-                                        name="preferred_method"
-                                        :disabled="checkCategory !== 'live_and_indexing'"
-                                        x-model="preferredMethod"
-                                    >
-                                        <option value="auto">Otomatis (GSC API Resmi → Fallback SERP API → Pra-Audit Teknis)</option>
-                                        <option value="gsc_api">GSC URL Inspection API (Resmi)</option>
-                                        <option value="serper">SERP API Indikatif (Serper.dev / SerpApi)</option>
-                                    </select>
-                                </span>
+                                <span>URL Sitemap XML (Opsional)</span>
+                                <input
+                                    type="url"
+                                    name="sitemap_url"
+                                    class="mono"
+                                    :disabled="checkCategory !== 'live_and_indexing'"
+                                    placeholder="https://domainanda.com/sitemap.xml"
+                                    x-model="sitemapUrl"
+                                />
+                                <small>Mendukung sitemap bertingkat &amp; <code>.xml.gz</code> untuk memantau URL baru atau terhapus.</small>
                             </label>
 
-                            <div class="form-grid">
-                                <label class="field">
-                                    <span>Upload Service Account JSON (.json)</span>
+                            <label class="seo-cwv-toggle">
+                                <span>
+                                    <strong>Pantau Core Web Vitals (PageSpeed Mobile &amp; Desktop)</strong>
+                                    <small>Ukur skor Performance, LCP, INP, CLS &amp; TTFB harian via Google PageSpeed API v5.</small>
+                                </span>
+                                <input type="hidden" name="monitor_cwv" value="0" :disabled="checkCategory !== 'live_and_indexing'" />
+                                <input
+                                    type="checkbox"
+                                    name="monitor_cwv"
+                                    value="1"
+                                    :disabled="checkCategory !== 'live_and_indexing'"
+                                    x-model="monitorCwv"
+                                />
+                            </label>
+
+                            <button
+                                type="button"
+                                class="seo-accordion-btn"
+                                @click="showGscAdvanced = !showGscAdvanced"
+                                :aria-expanded="showGscAdvanced ? 'true' : 'false'"
+                            >
+                                <span>
+                                    <span x-text="hasGscCredentials ? '✓ Google Search Console Terhubung' : '+ Hubungkan Google Search Console (Opsional)'"></span>
+                                </span>
+                                <span x-text="showGscAdvanced ? 'Tutup ▲' : 'Atur ▼'" style="font-size: 10.5px;"></span>
+                            </button>
+
+                            <div class="seo-accordion-body" x-show="showGscAdvanced" x-cloak>
+                                <small style="color: var(--muted); font-size: 11px; line-height: 1.45;">
+                                    Untuk data indeks resmi &amp; grafik klik/tayangan 28 hari, tambahkan email Service Account sebagai <strong>Owner</strong> di Google Search Console.
+                                </small>
+
+                                <div class="form-grid">
+                                    <label class="field">
+                                        <span>Properti GSC (Site URL)</span>
+                                        <input
+                                            type="text"
+                                            name="gsc_site_url"
+                                            class="mono"
+                                            :disabled="checkCategory !== 'live_and_indexing'"
+                                            placeholder="sc-domain:domainanda.com"
+                                            x-model="gscSiteUrl"
+                                        />
+                                    </label>
+
+                                    <label class="field">
+                                        <span>Metode Cek Index</span>
+                                        <span class="select-wrap" style="width: 100%;">
+                                            <select
+                                                name="preferred_method"
+                                                :disabled="checkCategory !== 'live_and_indexing'"
+                                                x-model="preferredMethod"
+                                            >
+                                                <option value="auto">Otomatis (GSC → SERP)</option>
+                                                <option value="gsc_api">Hanya GSC Resmi</option>
+                                                <option value="serper">Hanya SERP Indikatif</option>
+                                            </select>
+                                        </span>
+                                    </label>
+                                </div>
+
+                                <div class="field">
+                                    <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px;">
+                                        <span>Kunci Service Account Google (.json)</span>
+                                        <button
+                                            type="button"
+                                            class="text-link"
+                                            style="background: none; border: 0; padding: 0; font-size: 11px; cursor: pointer;"
+                                            @click="showGscJsonPaste = !showGscJsonPaste"
+                                            x-text="showGscJsonPaste ? 'Pilih file .json saja' : 'Atau tempel teks JSON'"
+                                        ></button>
+                                    </div>
+
                                     <input
+                                        x-show="!showGscJsonPaste"
                                         type="file"
                                         name="gsc_service_account_file"
                                         accept=".json,application/json"
                                         :disabled="checkCategory !== 'live_and_indexing'"
                                     />
-                                </label>
 
-                                <label class="field">
-                                    <span>Atau Paste JSON Service Account Google</span>
                                     <textarea
+                                        x-show="showGscJsonPaste"
+                                        x-cloak
                                         name="gsc_service_account_json"
-                                        rows="2"
+                                        rows="3"
                                         class="mono"
+                                        style="width: 100%; padding: 8px; border-radius: 7px; border: 1px solid #d9e5e5; font-size: 11px;"
                                         :disabled="checkCategory !== 'live_and_indexing'"
                                         placeholder='{"type":"service_account","client_email":"...","private_key":"..."}'
                                         x-model="gscServiceAccountJson"
                                     ></textarea>
-                                </label>
+                                </div>
+
+                                <template x-if="isEdit && hasGscCredentials">
+                                    <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 8px 10px; border-radius: 8px; background: #f3faf9; font-size: 11.5px;">
+                                        <span>
+                                            <strong style="color: var(--ok);">Kredensial GSC tersimpan terenkripsi</strong>
+                                            <span class="mono" x-show="gscClientEmail" x-text="' (' + gscClientEmail + ')'"></span>
+                                        </span>
+                                        <label style="display: inline-flex; align-items: center; gap: 6px; cursor: pointer;">
+                                            <input type="checkbox" name="clear_gsc_json" value="1" x-model="clearGscJson" />
+                                            <span>Hapus kredensial GSC</span>
+                                        </label>
+                                    </div>
+                                </template>
                             </div>
 
-                            <template x-if="isEdit && hasGscCredentials">
-                                <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 8px 10px; border-radius: 8px; background: var(--surface-subtle, rgba(0,0,0,0.03)); font-size: 12px;">
-                                    <span>
-                                        <strong style="color: var(--ok);">Kredensial GSC tersimpan terenkripsi</strong>
-                                        <span class="mono" x-show="gscClientEmail" x-text="' (' + gscClientEmail + ')'"></span>
-                                    </span>
-                                    <label style="display: inline-flex; align-items: center; gap: 6px; cursor: pointer;">
-                                        <input type="checkbox" name="clear_gsc_json" value="1" x-model="clearGscJson" />
-                                        <span>Hapus kredensial GSC tersimpan</span>
-                                    </label>
-                                </div>
-                            </template>
-
-                            <small style="color: var(--muted); font-size: 11.5px; line-height: 1.5; display: block;">
-                                Status Fallback SERP API:
-                                @if(!empty($serpConfig['configured']))
-                                    <strong style="color: var(--ok);">Aktif ({{ strtoupper($serpConfig['provider'] ?? 'serper') }})</strong> — digunakan sebagai Indikatif SERP (<code>site:</code>) jika GSC belum diisi.
-                                @else
-                                    <strong>Belum dikonfigurasi</strong> — isi <code>SERPER_API_KEY</code> atau <code>SERPAPI_KEY</code> di <code>.env</code> untuk fallback SERP resmi, atau unggah Service Account JSON GSC di atas.
-                                @endif
-                            </small>
+                            <div style="display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 11px; color: var(--muted);">
+                                <span class="badge {{ !empty($serpConfig['configured']) ? 'tone-ok' : 'tone-neutral' }}">
+                                    SERP Cadangan: {{ !empty($serpConfig['configured']) ? strtoupper($serpConfig['provider'] ?? 'serper') : 'Belum diisi' }}
+                                </span>
+                                <span class="badge {{ !empty($serpConfig['pagespeed_configured']) ? 'tone-ok' : 'tone-neutral' }}">
+                                    PageSpeed API: {{ !empty($serpConfig['pagespeed_configured']) ? 'Siap' : 'Isi PAGESPEED_API_KEY' }}
+                                </span>
+                            </div>
                         </section>
 
                         <fieldset>
@@ -947,6 +1014,7 @@
         {{-- Slide-Over Drawer Detail Debugging Teknis --}}
         <div
             class="debug-drawer-overlay"
+            :class="debugLog?.seo_detail ? 'seo-drawer-wide' : ''"
             x-show="debugLog !== null"
             x-cloak
             x-transition.opacity.duration.150ms

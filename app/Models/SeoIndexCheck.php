@@ -16,6 +16,7 @@ class SeoIndexCheck extends Model
         'robots_allowed',
         'has_noindex',
         'canonical_matches',
+        'canonical_status',
         'coverage_state',
         'diagnosis_summary',
         'recommended_action',

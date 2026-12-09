@@ -223,4 +223,73 @@ class SeoIndexingTest extends TestCase
         $this->assertFalse($website->robots_txt_allowed);
         $this->assertSame('failed', $website->login_status);
     }
+
+    public function test_gsc_trends_cwv_and_commands_execute_with_official_api_fakes(): void
+    {
+        config()->set('services.pagespeed.key', 'test-psi-key');
+
+        $saJson = $this->makeValidServiceAccountJson();
+        $website = Website::query()->create([
+            'name' => 'GSC CWV Target',
+            'url' => 'https://cwv-target.example.com',
+            'check_category' => 'live_and_indexing',
+            'check_interval_minutes' => 60,
+            'is_active' => true,
+        ]);
+
+        SeoProperty::query()->create([
+            'website_id' => $website->id,
+            'name' => 'GSC CWV Target',
+            'base_url' => 'https://cwv-target.example.com',
+            'gsc_site_url' => 'sc-domain:cwv-target.example.com',
+            'gsc_service_account_json' => $saJson,
+            'preferred_method' => 'gsc_api',
+            'monitor_cwv' => true,
+            'is_active' => true,
+        ]);
+
+        Http::fake([
+            'https://oauth2.googleapis.com/token' => Http::response(['access_token' => 'ya29.mock'], 200),
+            'https://searchconsole.googleapis.com/webmasters/v3/sites/*/searchAnalytics/query' => Http::response([
+                'rows' => [
+                    ['keys' => ['2026-12-08'], 'clicks' => 42, 'impressions' => 500, 'ctr' => 0.084, 'position' => 6.2],
+                ],
+            ], 200),
+            'https://www.googleapis.com/pagespeedonline/v5/runPagespeed*' => Http::response([
+                'loadingExperience' => [
+                    'overall_category' => 'FAST',
+                    'metrics' => [
+                        'LARGEST_CONTENTFUL_PAINT_MS' => ['percentile' => 1900],
+                        'INTERACTION_TO_NEXT_PAINT' => ['percentile' => 110],
+                        'CUMULATIVE_LAYOUT_SHIFT_SCORE' => ['percentile' => 5],
+                    ],
+                ],
+                'lighthouseResult' => [
+                    'categories' => ['performance' => ['score' => 0.93]],
+                    'audits' => [],
+                ],
+            ], 200),
+        ]);
+
+        $this->post(route('websites.sync-gsc-trends', $website))->assertRedirect();
+        $this->post(route('websites.check-cwv', $website))->assertRedirect();
+
+        $this->assertDatabaseHas('seo_gsc_daily_metrics', [
+            'clicks' => 42,
+            'impressions' => 500,
+        ]);
+        $this->assertDatabaseHas('seo_cwv_checks', [
+            'strategy' => 'mobile',
+            'performance_score' => 93,
+            'overall_status' => 'good',
+        ]);
+        $this->assertDatabaseHas('seo_cwv_checks', [
+            'strategy' => 'desktop',
+            'performance_score' => 93,
+            'overall_status' => 'good',
+        ]);
+
+        $this->artisan('seo:sync-gsc-cwv', ['--website' => $website->id, '--force' => true])
+            ->assertExitCode(0);
+    }
 }

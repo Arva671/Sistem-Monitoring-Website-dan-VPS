@@ -8,10 +8,12 @@ use App\Http\Resources\ErrorLogResource;
 use App\Http\Resources\WebsiteResource;
 use App\Jobs\RunMonitoringCheckJob;
 use App\Models\ErrorLog;
+use App\Models\SeoCwvCheck;
 use App\Models\SeoProperty;
 use App\Models\SeoUrl;
 use App\Models\VpsServer;
 use App\Models\Website;
+use App\Services\CoreWebVitalsService;
 use App\Services\GoogleSearchConsoleService;
 use App\Services\IncidentService;
 use App\Services\SeoIndexingService;
@@ -34,13 +36,18 @@ class WebsiteController extends Controller
         protected IncidentService $incidentService,
         protected SeoIndexingService $seoIndexingService,
         protected GoogleSearchConsoleService $gscService,
-        protected SerperSearchService $serperService
+        protected SerperSearchService $serperService,
+        protected CoreWebVitalsService $cwvService
     ) {}
 
     public function index(Request $request): View
     {
         $query = Website::query()
-            ->with(['seoProperty.urls.latestCheck'])
+            ->with([
+                'seoProperty.urls.latestCheck',
+                'seoProperty.gscDailyMetrics',
+                'seoProperty.cwvChecks',
+            ])
             ->orderByDesc('created_at')
             ->orderByDesc('id');
 
@@ -170,6 +177,7 @@ class WebsiteController extends Controller
         $serpConfig = [
             'configured' => $this->serperService->isConfigured(),
             'provider' => $this->serperService->activeProvider(),
+            'pagespeed_configured' => $this->cwvService->isApiKeyConfigured(),
         ];
 
         return view('websites.index', compact('websites', 'debugPayloads', 'filters', 'meta', 'serpConfig'));
@@ -309,11 +317,60 @@ class WebsiteController extends Controller
         return back()->with(
             'success',
             sprintf(
-                'Sitemap "%s" disinkronkan: %d URL baru ditambahkan, %d diperbarui (total %d URL ditemukan).',
+                'Sitemap "%s" disinkronkan: %d baru, %d diperbarui, %d dihapus dari sitemap (total %d URL).',
                 $website->name,
                 $result['imported'],
                 $result['updated'],
+                $result['removed'] ?? 0,
                 $result['total_found']
+            )
+        );
+    }
+
+    public function syncGscTrends(Website $website): RedirectResponse
+    {
+        $property = $website->seoProperty;
+        if (! $property || ! $property->hasGscCredentials()) {
+            return back()->with('error', 'Hubungkan Service Account JSON & GSC Site URL terlebih dahulu untuk menyinkronkan tren 28 hari.');
+        }
+
+        $result = $this->gscService->syncSearchAnalyticsTrends($property, 28);
+        if (! $result['ok']) {
+            return back()->with('error', $result['error'] ?: 'Gagal mengambil tren Search Analytics dari GSC.');
+        }
+
+        return back()->with(
+            'success',
+            sprintf(
+                'Tren GSC 28 hari "%s" disinkronkan (%d hari, %s clicks, %s impressions).',
+                $website->name,
+                $result['synced_days'],
+                number_format($result['total_clicks']),
+                number_format($result['total_impressions'])
+            )
+        );
+    }
+
+    public function checkCwv(Website $website): RedirectResponse
+    {
+        $property = $this->ensureSeoPropertyForWebsite($website);
+        if (! $this->cwvService->isApiKeyConfigured()) {
+            return back()->with('error', 'PAGESPEED_API_KEY belum diisi pada file .env. Isi API key Google PageSpeed Insights v5 terlebih dahulu.');
+        }
+
+        $results = $this->cwvService->checkProperty($property, $website->url);
+        $mobile = $results['mobile'];
+        $desktop = $results['desktop'];
+
+        return back()->with(
+            'success',
+            sprintf(
+                'Core Web Vitals "%s" diperiksa — Mobile: %s (%s) | Desktop: %s (%s).',
+                $website->name,
+                $mobile->performance_score !== null ? $mobile->performance_score.'/100' : 'N/A',
+                strtoupper($mobile->overall_status),
+                $desktop->performance_score !== null ? $desktop->performance_score.'/100' : 'N/A',
+                strtoupper($desktop->overall_status)
             )
         );
     }
@@ -519,6 +576,7 @@ class WebsiteController extends Controller
             'sitemap_url' => $validated['sitemap_url'] ?? $existing?->sitemap_url,
             'preferred_method' => $validated['preferred_method'] ?? $existing?->preferred_method ?? 'auto',
             'is_active' => (bool) $website->is_active,
+            'monitor_cwv' => $request->has('monitor_cwv') ? $request->boolean('monitor_cwv') : (bool) ($existing?->monitor_cwv ?? false),
             'check_interval_minutes' => max(60, (int) $website->check_interval_minutes),
         ];
 
@@ -585,7 +643,8 @@ class WebsiteController extends Controller
     }
 
     /**
-     * Build structured technical SEO + GSC/SERP detail payload for the Websites drawer.
+     * Build structured 4-tab technical SEO, AI Crawlers, GSC Trends, & Core Web Vitals payload
+     * for the unified Websites drawer.
      *
      * @return array<string, mixed>|null
      */
@@ -605,6 +664,60 @@ class WebsiteController extends Controller
         $gscMeta = is_array($rawMeta['gsc'] ?? null) ? $rawMeta['gsc'] : [];
         $serpMeta = is_array($rawMeta['serp'] ?? null) ? $rawMeta['serp'] : [];
 
+        // Robots.txt & AI Crawlers Matrix
+        $robotsSnapshot = $property && is_array($property->robots_txt_snapshot) ? $property->robots_txt_snapshot : [];
+        $botsRaw = is_array($robotsSnapshot['bots'] ?? null) ? $robotsSnapshot['bots'] : [];
+        $searchBots = [];
+        $aiBots = [];
+        foreach ($botsRaw as $botName => $botInfo) {
+            $entry = [
+                'name' => (string) $botName,
+                'status' => (string) ($botInfo['status'] ?? 'unspecified'),
+                'detail' => $botInfo['detail'] ?? null,
+            ];
+            if (($botInfo['group'] ?? '') === 'search') {
+                $searchBots[] = $entry;
+            } else {
+                $aiBots[] = $entry;
+            }
+        }
+
+        // GSC 28-Day Search Analytics Series
+        $metrics = $property
+            ? $property->gscDailyMetrics->sortBy('metric_date')->values()->take(-28)
+            : collect();
+        $totalClicks = (int) $metrics->sum('clicks');
+        $totalImpressions = (int) $metrics->sum('impressions');
+        $avgCtrPct = $totalImpressions > 0 ? round(($totalClicks / $totalImpressions) * 100, 2) : 0.0;
+        $avgPosition = $metrics->isNotEmpty() ? round((float) $metrics->avg('position'), 1) : 0.0;
+
+        // Core Web Vitals (Mobile & Desktop)
+        $cwvCollection = $property ? $property->cwvChecks->sortByDesc('checked_at') : collect();
+        $formatCwv = static function (?SeoCwvCheck $row): ?array {
+            if (! $row) {
+                return null;
+            }
+
+            return [
+                'strategy' => $row->strategy,
+                'performance_score' => $row->performance_score,
+                'overall_status' => $row->overall_status,
+                'lcp_sec' => $row->lcp_ms !== null ? round($row->lcp_ms / 1000, 2) : null,
+                'lcp_ms' => $row->lcp_ms,
+                'inp_ms' => $row->inp_ms,
+                'cls_score' => $row->cls_score,
+                'fcp_sec' => $row->fcp_ms !== null ? round($row->fcp_ms / 1000, 2) : null,
+                'ttfb_ms' => $row->ttfb_ms,
+                'data_source' => $row->data_source,
+                'error' => is_array($row->raw_metrics) ? ($row->raw_metrics['error'] ?? null) : null,
+                'checked_at' => MonitorFormat::drawerTimestamp($row->checked_at),
+            ];
+        };
+
+        $latestMobileCwv = $formatCwv($cwvCollection->where('strategy', 'mobile')->first());
+        $latestDesktopCwv = $formatCwv($cwvCollection->where('strategy', 'desktop')->first());
+        $cwvHistory = $cwvCollection->take(6)->map($formatCwv)->values()->all();
+
         return [
             'website_id' => $website->id,
             'target_url' => $website->url,
@@ -614,16 +727,25 @@ class WebsiteController extends Controller
             'final_url' => $auditMeta['final_url'] ?? $website->url,
             'is_redirected' => (bool) ($auditMeta['is_redirected'] ?? false),
             'redirect_hops' => (int) ($auditMeta['redirect_hops'] ?? 0),
+            'redirect_chain' => $auditMeta['redirect_chain'] ?? ($mainUrl?->redirect_chain ?? []),
             'meta_robots' => $website->meta_robots ?? 'index, follow',
+            'header_robots' => $auditMeta['header_robots'] ?? $mainUrl?->header_robots,
+            'has_nofollow' => (bool) ($auditMeta['has_nofollow'] ?? false),
+            'has_noarchive' => (bool) ($auditMeta['has_noarchive'] ?? false),
+            'has_nosnippet' => (bool) ($auditMeta['has_nosnippet'] ?? false),
             'noindex_source' => $auditMeta['noindex_source'] ?? null,
             'robots_allowed' => $latest ? (bool) $latest->robots_allowed : $website->robots_txt_allowed,
             'robots_rule_detail' => $auditMeta['robots_rule_detail'] ?? null,
-            'html_canonical' => $mainUrl?->canonical_url ?? $website->canonical_url,
-            'canonical_status' => $website->canonical_status ?? 'pending',
+            'html_canonical' => $auditMeta['html_canonical_url'] ?? $mainUrl?->canonical_url ?? $website->canonical_url,
+            'http_canonical' => $auditMeta['http_canonical_url'] ?? $mainUrl?->http_canonical_url,
+            'canonical_status' => $auditMeta['canonical_status'] ?? $latest?->canonical_status ?? $website->canonical_status ?? 'pending',
             'google_canonical' => $gscMeta['google_canonical'] ?? null,
             'user_canonical' => $gscMeta['user_canonical'] ?? null,
-            'title' => $auditMeta['title'] ?? null,
-            'has_meta_description' => $auditMeta['has_meta_description'] ?? null,
+            'title' => $auditMeta['title'] ?? $mainUrl?->meta_title,
+            'title_length' => (int) ($auditMeta['title_length'] ?? $mainUrl?->title_length ?? 0),
+            'meta_description' => $auditMeta['meta_description'] ?? $mainUrl?->meta_description,
+            'description_length' => (int) ($auditMeta['description_length'] ?? $mainUrl?->description_length ?? 0),
+            'has_meta_description' => $auditMeta['has_meta_description'] ?? (! empty($mainUrl?->meta_description)),
             'coverage_state' => $mainUrl?->coverage_state ?? ($gscMeta['coverage_state'] ?? null),
             'verdict' => $mainUrl?->last_verdict ?? ($gscMeta['verdict'] ?? null),
             'last_crawl_time' => $mainUrl?->last_crawl_time
@@ -643,12 +765,54 @@ class WebsiteController extends Controller
                 'index_status' => $u->index_status,
                 'http_status' => $u->http_status,
                 'source' => $u->source,
+                'lastmod' => $u->sitemap_lastmod,
+                'priority' => $u->sitemap_priority,
+                'removed' => (bool) $u->is_removed_from_sitemap,
                 'check_url' => route('websites.seo-urls.check', [$website->id, $u->id]),
             ])->values()->all(),
             'total_urls_count' => $urls->count(),
             'test_gsc_url' => route('websites.test-gsc', $website->id),
             'sync_sitemap_url' => route('websites.sync-sitemap', $website->id),
             'export_seo_url' => route('websites.seo-export', ['website_id' => $website->id]),
+            'robots_ai' => [
+                'robots_url' => $robotsSnapshot['robots_url'] ?? (rtrim($website->url, '/').'/robots.txt'),
+                'robots_http_status' => $robotsSnapshot['robots_http_status'] ?? null,
+                'has_llms_txt' => $robotsSnapshot['has_llms_txt'] ?? null,
+                'llms_txt_status' => $robotsSnapshot['llms_txt_status'] ?? null,
+                'llms_txt_url' => $robotsSnapshot['llms_txt_url'] ?? (rtrim($website->url, '/').'/llms.txt'),
+                'llms_txt_excerpt' => $robotsSnapshot['llms_txt_excerpt'] ?? null,
+                'robots_checked_at' => $property?->robots_checked_at ? MonitorFormat::drawerTimestamp($property->robots_checked_at) : null,
+                'search_bots' => $searchBots,
+                'ai_bots' => $aiBots,
+            ],
+            'gsc_trends' => [
+                'sync_gsc_url' => route('websites.sync-gsc-trends', $website->id),
+                'last_gsc_synced_at' => $property?->last_gsc_synced_at ? MonitorFormat::drawerTimestamp($property->last_gsc_synced_at) : null,
+                'totals' => [
+                    'clicks' => $totalClicks,
+                    'impressions' => $totalImpressions,
+                    'ctr_pct' => $avgCtrPct,
+                    'avg_position' => $avgPosition,
+                    'days_count' => $metrics->count(),
+                ],
+                'series' => $metrics->map(fn ($m): array => [
+                    'date' => $m->metric_date->format('Y-m-d'),
+                    'label' => $m->metric_date->format('d/m'),
+                    'clicks' => (int) $m->clicks,
+                    'impressions' => (int) $m->impressions,
+                    'ctr_pct' => round($m->ctr * 100, 2),
+                    'position' => round($m->position, 1),
+                ])->values()->all(),
+            ],
+            'cwv' => [
+                'monitor_cwv' => (bool) ($property?->monitor_cwv ?? false),
+                'pagespeed_configured' => $this->cwvService->isApiKeyConfigured(),
+                'check_cwv_url' => route('websites.check-cwv', $website->id),
+                'last_cwv_checked_at' => $property?->last_cwv_checked_at ? MonitorFormat::drawerTimestamp($property->last_cwv_checked_at) : null,
+                'mobile' => $latestMobileCwv,
+                'desktop' => $latestDesktopCwv,
+                'history' => $cwvHistory,
+            ],
         ];
     }
 }
