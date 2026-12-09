@@ -89,19 +89,6 @@
         </section>
 
         <section aria-label="Ringkasan SEO dan Live Indexing">
-            <header class="section-header" style="margin-bottom: 10px;">
-                <div>
-                    <h2>Ringkasan SEO &amp; Live Indexing</h2>
-                    <p>Status keterindeksan URL, meta robots, dan deteksi de-index Google pada {{ $seoSummary['total'] }} website</p>
-                </div>
-                <a class="text-link" href="{{ route('seo.index') }}">
-                    Kelola SEO &amp; Indexing
-                    <svg aria-hidden="true" class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
-                        <path d="M4.5 12h14m-5-5 5 5-5 5"></path>
-                    </svg>
-                </a>
-            </header>
-
             <div class="panel server-summary">
                 <div class="tone-accent">
                     <span>
