@@ -154,11 +154,14 @@ class WebsiteController extends Controller
         $validated = $request->validated();
         $isSystemCheck = $validated['check_category'] === 'live_and_system';
         $hasSecondaryCheck = in_array($validated['check_category'], ['live_and_system', 'live_and_indexing'], true);
+        $techStack = ! empty($validated['tech_stack'])
+            ? $validated['tech_stack']
+            : $this->websiteMonitorService->detectTechStackForUrl($validated['url']);
 
         Website::query()->create([
             'name' => $validated['name'],
             'url' => $validated['url'],
-            'tech_stack' => $validated['tech_stack'] ?? null,
+            'tech_stack' => $techStack,
             'check_category' => $validated['check_category'],
             'login_endpoint_url' => $isSystemCheck ? ($validated['login_endpoint_url'] ?? null) : null,
             'dummy_email' => $isSystemCheck ? ($validated['dummy_email'] ?? null) : null,

@@ -452,20 +452,16 @@
                                 />
                             </label>
 
-                            <label class="field">
+                            <div class="field">
                                 <span>Tech Stack</span>
-                                <span class="select-wrap">
-                                    <select name="tech_stack" x-model="techStack">
-                                        <option value="">Auto-Detect / Tidak Tahu</option>
-                                        @foreach($techStackOptions as $stack)
-                                            <option value="{{ $stack }}">{{ $stack }}</option>
-                                        @endforeach
-                                    </select>
-                                    <svg aria-hidden="true" class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-                                        <path d="m6.5 9 5.5 5.5L17.5 9"></path>
-                                    </svg>
-                                </span>
-                            </label>
+                                <input type="hidden" name="tech_stack" :value="isEdit ? techStack : ''" />
+                                <div
+                                    style="display: flex; align-items: center; gap: 8px; min-height: 38px; padding: 8px 12px; border-radius: 8px; border: 1px dashed var(--line); background: var(--surface-subtle, rgba(0,0,0,0.02)); font-size: 12.5px; color: var(--muted);"
+                                >
+                                    <span class="badge tone-accent" style="flex-shrink: 0;">Auto-Detect AI</span>
+                                    <span x-text="(isEdit && techStack) ? techStack : 'Terdeteksi otomatis oleh AI saat disimpan/dicek'"></span>
+                                </div>
+                            </div>
                         </div>
 
                         <label class="field">

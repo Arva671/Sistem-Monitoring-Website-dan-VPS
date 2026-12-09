@@ -99,7 +99,7 @@ class DashboardAndVpsUiTest extends TestCase
 
         $this->get(route('websites.index'))
             ->assertOk()
-            ->assertSee('Auto-Detect / Tidak Tahu');
+            ->assertSee('Auto-Detect AI');
 
         $this->get(route('vps.index', ['inspect' => $vps->id]))
             ->assertOk()

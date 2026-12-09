@@ -269,8 +269,15 @@ class WebsiteMonitorService
      *
      * @param  array<string, array<int, string>|string>  $headers
      */
-    public function detectTechStack(array $headers, string $body): ?string
+    public function detectTechStack(array $headers, string $body, ?string $url = null): ?string
     {
+        if ($url !== null && trim($url) !== '') {
+            $aiDetected = (new AiDiagnosisService)->detectTechStackWithAi($url, $headers, $body);
+            if ($aiDetected !== null) {
+                return $aiDetected;
+            }
+        }
+
         $lowerBody = mb_strtolower($body);
         $headerLine = mb_strtolower(json_encode($headers) ?: '');
 
@@ -436,7 +443,7 @@ class WebsiteMonitorService
                     $liveStatus = 'online';
                     $contentStatus = 'valid';
                     $redirectTargetUrl = null;
-                    $detectedTechStack = $this->detectTechStack($response->headers(), $body);
+                    $detectedTechStack = $this->detectTechStack($response->headers(), $body, $website->url);
                 } else {
                     $liveStatus = 'down';
                     $contentStatus = 'down';
@@ -855,5 +862,30 @@ class WebsiteMonitorService
         }
 
         return ['status' => 'success', 'issues' => []];
+    }
+
+    /**
+     * Perform a quick HTTP fetch to auto-detect a website's tech stack (AI + heuristic fallback) on save.
+     */
+    public function detectTechStackForUrl(string $url): ?string
+    {
+        try {
+            $response = Http::timeout(6)
+                ->connectTimeout(4)
+                ->withoutVerifying()
+                ->withHeaders([
+                    'User-Agent' => 'ArdataMonitor/1.0 (+PT Ardata Media Tech Probe)',
+                    'Accept' => 'text/html,application/xhtml+xml,*/*;q=0.8',
+                ])
+                ->get($url);
+
+            if (! $response->successful()) {
+                return null;
+            }
+
+            return $this->detectTechStack($response->headers(), (string) $response->body(), $url);
+        } catch (Throwable) {
+            return null;
+        }
     }
 }

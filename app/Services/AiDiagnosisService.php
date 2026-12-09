@@ -93,6 +93,86 @@ class AiDiagnosisService
     }
 
     /**
+     * Use the configured AI provider to auto-detect a website's tech stack from HTTP headers and HTML snippet.
+     *
+     * @param  array<string, array<int, string>|string>  $headers
+     */
+    public function detectTechStackWithAi(string $url, array $headers, string $htmlBody): ?string
+    {
+        if (! config('services.ai.enabled', true)) {
+            return null;
+        }
+
+        $apiKey = trim((string) config('services.ai.api_key', ''));
+        if ($apiKey === '') {
+            return null;
+        }
+
+        $provider = strtolower(trim((string) config('services.ai.provider', 'gemini')));
+        $model = trim((string) config('services.ai.model', 'gemini-3.5-flash-lite'));
+        $timeout = min(8, max(4, (int) config('services.ai.timeout', 8)));
+
+        $interestingHeaders = [];
+        foreach ($headers as $key => $val) {
+            $lowerKey = strtolower((string) $key);
+            if (in_array($lowerKey, ['server', 'x-powered-by', 'x-generator', 'x-vercel-id', 'x-nextjs-cache', 'x-drupal-cache', 'cf-ray', 'via', 'set-cookie'], true)) {
+                $strVal = is_array($val) ? implode('; ', $val) : (string) $val;
+                if ($lowerKey === 'set-cookie') {
+                    // Only send cookie names, never values
+                    preg_match_all('/(?:^|;\s*)([a-zA-Z0-9_\-]+)=/', $strVal, $m);
+                    $strVal = implode(', ', array_unique($m[1] ?? []));
+                }
+                if ($strVal !== '') {
+                    $interestingHeaders[] = $key.': '.mb_substr($strVal, 0, 180);
+                }
+            }
+        }
+
+        $headSnippet = '';
+        if (preg_match('/<head\b[^>]*>(.*?)<\/head>/is', $htmlBody, $headMatch) === 1) {
+            $headSnippet = $headMatch[1];
+        } else {
+            $headSnippet = $htmlBody;
+        }
+        $headSnippet = trim(preg_replace('/\s+/', ' ', $headSnippet) ?? '');
+        $headSnippet = mb_substr($headSnippet, 0, 2200);
+
+        $prompt = implode("\n", [
+            'Identifikasi tech stack utama dari website berikut berdasarkan URL, HTTP headers, dan potongan HTML.',
+            'Balas HANYA dengan nama tech stack singkat (maksimal 3-4 kata, tanpa penjelasan, tanpa tanda kutip, tanpa titik).',
+            'Contoh jawaban yang valid: WordPress, Laravel, Laravel + React, Next.js, Vue.js, CodeIgniter, Node.js, Custom PHP, Static HTML.',
+            'Jika benar-benar tidak dapat ditentukan, balas persis: UNKNOWN',
+            '',
+            'URL: '.$url,
+            'Headers: '.($interestingHeaders !== [] ? implode(' | ', $interestingHeaders) : '-'),
+            'HTML Snippet: '.($headSnippet !== '' ? $headSnippet : '-'),
+        ]);
+
+        try {
+            $raw = $provider === 'gemini'
+                ? $this->requestGemini($apiKey, $model, $prompt, $timeout)
+                : $this->requestOpenAiCompatible($apiKey, $model, $prompt, $timeout);
+
+            if (! is_string($raw)) {
+                return null;
+            }
+
+            $clean = trim(str_replace(["\r", "\n", '"', "'", '`', '*'], ' ', $raw));
+            $clean = trim(preg_replace('/\s+/', ' ', $clean) ?? '', " .:-");
+
+            if ($clean === '' || strtoupper($clean) === 'UNKNOWN' || mb_strlen($clean) > 60) {
+                return null;
+            }
+
+            return $clean;
+        } catch (Throwable $e) {
+            Log::debug('AI tech stack detection failed for '.$url.': '.$e->getMessage());
+
+            return null;
+        }
+    }
+
+    /**
      * Build a concise single-snippet version of the AI summary suitable for WhatsApp alerts.
      */
     public function formatForWhatsapp(?string $summary, int $maxLength = 420): ?string
