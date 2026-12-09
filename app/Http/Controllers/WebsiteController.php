@@ -89,7 +89,8 @@ class WebsiteController extends Controller
             });
         }
 
-        $websiteModels = $query->get();
+        $paginator = $query->paginate(25)->withQueryString();
+        $websiteModels = $paginator->getCollection();
         $websites = WebsiteResource::collection($websiteModels)->resolve();
         $websiteModelsById = $websiteModels->keyBy('id');
         $websiteIds = $websiteModels->pluck('id');
@@ -170,7 +171,7 @@ class WebsiteController extends Controller
 
         $meta = [
             'total' => Website::query()->count(),
-            'filtered' => count($websites),
+            'filtered' => $paginator->total(),
             'indexing_count' => Website::query()->where('check_category', 'live_and_indexing')->count(),
         ];
 
@@ -180,7 +181,7 @@ class WebsiteController extends Controller
             'pagespeed_configured' => $this->cwvService->isApiKeyConfigured(),
         ];
 
-        return view('websites.index', compact('websites', 'debugPayloads', 'filters', 'meta', 'serpConfig'));
+        return view('websites.index', compact('websites', 'paginator', 'debugPayloads', 'filters', 'meta', 'serpConfig'));
     }
 
     public function store(StoreWebsiteRequest $request): RedirectResponse
