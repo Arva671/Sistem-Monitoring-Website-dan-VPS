@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\ErrorLog;
 use App\Models\MonitoringLog;
+use App\Models\VpsServer;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -192,7 +193,7 @@ class AiDiagnosisService
             }
 
             $clean = trim(str_replace(["\r", "\n", '"', "'", '`', '*'], ' ', $raw));
-            $clean = trim(preg_replace('/\s+/', ' ', $clean) ?? '', " .:-");
+            $clean = trim(preg_replace('/\s+/', ' ', $clean) ?? '', ' .:-');
 
             if ($clean === '' || strtoupper($clean) === 'UNKNOWN' || mb_strlen($clean) > 60) {
                 Cache::put($cacheKey, '', now()->addHours(6));
@@ -472,6 +473,392 @@ class AiDiagnosisService
                 return sprintf('[%s %s] %s', $time, $health, mb_substr((string) ($item->summary ?: $item->status), 0, 90));
             })
             ->all();
+    }
+
+    /**
+     * Detect semantic web defacement or spam/gambling/phishing injection on HTTP 200 HTML pages.
+     * Results are cached by URL + SHA1 of sanitized visible text to avoid redundant token usage.
+     *
+     * @return array{
+     *     is_suspicious: bool,
+     *     category: string,
+     *     confidence: string,
+     *     reason: string,
+     *     advice: string,
+     *     snippet: string,
+     *     cached: bool
+     * }|null
+     */
+    public function detectSemanticDefacement(
+        string $url,
+        string $siteName,
+        string $htmlBody,
+        bool $forceRefresh = false
+    ): ?array {
+        if (! $this->isConfigured()) {
+            return null;
+        }
+
+        $visibleText = $this->extractVisibleText($htmlBody);
+        if (mb_strlen($visibleText) < 20) {
+            return null;
+        }
+
+        $snippet = mb_substr($visibleText, 0, 1100);
+        $cacheKey = 'ai:semantic-defacement:'.sha1($url.'|'.$snippet);
+
+        if (! $forceRefresh) {
+            $cached = Cache::get($cacheKey);
+            if (is_array($cached)) {
+                $cached['cached'] = true;
+
+                return $cached;
+            }
+        }
+
+        $prompt = implode("\n", [
+            'Kamu adalah Security Analyst PT Ardata Media. Analisa cuplikan teks halaman web (HTTP 200 OK) berikut untuk mendeteksi DEFACEMENT / INJEKSI KONTEN ILEGAL secara semantik.',
+            'Nama Situs Resmi: '.$siteName,
+            'URL Target: '.$url,
+            '',
+            'Klasifikasi yang dicari:',
+            '- "judi_slot": promosi judi online, slot, gacor, togel, toto, maxwin, casino, betting yang tersisip di halaman resmi/instansi/bisnis',
+            '- "phishing": penipuan login palsu, klaim hadiah mencurigakan, crypto drainer, atau formulir pencurian kredensial',
+            '- "deface": halaman diambil alih peretas ("Hacked by", pesan defacer, tulisan peretasan)',
+            '- "spam_injection": injeksi artikel spam, obat terlarang, atau konten tidak pantas yang merusak reputasi situs',
+            '- "clean": konten wajar sesuai situs perusahaan/instansi/landing page normal (termasuk e-commerce/berita/profil resmi)',
+            '',
+            'Balas HANYA dengan JSON valid persis format ini (tanpa markdown):',
+            '{"is_suspicious":false,"category":"clean","confidence":"high","reason":"Ringkasan 1-2 kalimat Bahasa Indonesia mengapa aman atau mencurigakan","advice":"1 kalimat langkah cepat tim IT jika mencurigakan, atau kosong jika aman"}',
+            '',
+            'Cuplikan teks halaman:',
+            $snippet,
+        ]);
+
+        $decoded = $this->requestJsonFromDeepSeek($prompt, timeout: 10, maxTokens: 220);
+        if (! is_array($decoded)) {
+            return null;
+        }
+
+        $allowedCategories = ['clean', 'judi_slot', 'phishing', 'deface', 'spam_injection'];
+        $category = in_array($decoded['category'] ?? '', $allowedCategories, true)
+            ? (string) $decoded['category']
+            : 'clean';
+        $confidence = in_array($decoded['confidence'] ?? '', ['high', 'medium', 'low'], true)
+            ? (string) $decoded['confidence']
+            : 'low';
+        $isSuspicious = (bool) ($decoded['is_suspicious'] ?? false) && $category !== 'clean';
+        $reason = trim((string) ($decoded['reason'] ?? ''));
+        $advice = trim((string) ($decoded['advice'] ?? ''));
+
+        if ($reason === '') {
+            $reason = $isSuspicious
+                ? 'AI mendeteksi pola teks tidak wajar yang mengindikasikan peretasan/injeksi konten.'
+                : 'Konten teks halaman tampak konsisten dan aman.';
+        }
+
+        $result = [
+            'is_suspicious' => $isSuspicious,
+            'category' => $category,
+            'confidence' => $confidence,
+            'reason' => $reason,
+            'advice' => $advice,
+            'snippet' => mb_substr($snippet, 0, 220),
+            'cached' => false,
+        ];
+
+        Cache::put($cacheKey, $result, now()->addHours(6));
+
+        return $result;
+    }
+
+    /**
+     * Format a semantic defacement detection result into clean Markdown text for ErrorLog ai_summary.
+     *
+     * @param  array<string, mixed>  $scan
+     */
+    public function formatDefacementSummary(array $scan): string
+    {
+        $categoryMap = [
+            'judi_slot' => 'Injeksi Judi / Slot Online',
+            'phishing' => 'Konten Phishing / Scam',
+            'deface' => 'Defacement Halaman Peretas',
+            'spam_injection' => 'Injeksi Konten Spam / Ilegal',
+        ];
+        $label = $categoryMap[$scan['category'] ?? ''] ?? 'Anomali Konten Semantik';
+        $confidence = strtoupper((string) ($scan['confidence'] ?? 'medium'));
+        $reason = trim((string) ($scan['reason'] ?? 'Terdeteksi indikasi konten mencurigakan oleh AI.'));
+        $advice = trim((string) ($scan['advice'] ?? ''));
+
+        $lines = [
+            '**Kemungkinan Penyebab:** ['.$label.' — Keyakinan '.$confidence.'] '.$reason,
+        ];
+
+        if ($advice !== '') {
+            $lines[] = '';
+            $lines[] = '**Langkah Perbaikan:**';
+            $lines[] = '1. '.$advice;
+            $lines[] = '2. Audit file `index.php`/template theme terbaru, ubah password admin/FTP, dan bersihkan script terinjeksi.';
+        }
+
+        return implode("\n", $lines);
+    }
+
+    /**
+     * Analyze simultaneous unresolved incidents across websites and VPS servers to find shared root causes.
+     *
+     * @return array{
+     *     success: bool,
+     *     has_correlation: bool,
+     *     cached: bool,
+     *     active_count: int,
+     *     title: ?string,
+     *     root_cause: ?string,
+     *     priority_steps: array<int, string>,
+     *     affected_targets: array<int, string>,
+     *     analyzed_at: ?string,
+     *     message: string
+     * }
+     */
+    public function correlateActiveIncidents(bool $forceRefresh = false): array
+    {
+        $activeLogs = ErrorLog::query()
+            ->where('status', 'unresolved')
+            ->orderByDesc('last_occurred_at')
+            ->orderByDesc('id')
+            ->limit(15)
+            ->get();
+
+        $activeCount = $activeLogs->count();
+        if ($activeCount < 2) {
+            return [
+                'success' => true,
+                'has_correlation' => false,
+                'cached' => false,
+                'active_count' => $activeCount,
+                'title' => null,
+                'root_cause' => null,
+                'priority_steps' => [],
+                'affected_targets' => [],
+                'analyzed_at' => null,
+                'message' => $activeCount === 0
+                    ? 'Semua target dalam kondisi normal. Tidak ada insiden aktif untuk dikorelasikan.'
+                    : 'Hanya terdapat 1 insiden aktif. Korelasi lintas target otomatis aktif saat minimal 2 insiden terjadi bersamaan.',
+            ];
+        }
+
+        $fingerprintSeed = $activeLogs
+            ->map(fn (ErrorLog $log): string => implode(':', [
+                $log->id,
+                $log->category,
+                $log->occurrence_count,
+                $log->last_occurred_at?->timestamp ?? $log->occurred_at?->timestamp ?? 0,
+            ]))
+            ->implode('|');
+        $cacheKey = 'ai:incident-correlation:'.sha1($fingerprintSeed);
+
+        if (! $forceRefresh) {
+            $cached = Cache::get($cacheKey);
+            if (is_array($cached)) {
+                $cached['cached'] = true;
+
+                return $cached;
+            }
+        }
+
+        if (! $this->isConfigured()) {
+            return [
+                'success' => false,
+                'has_correlation' => false,
+                'cached' => false,
+                'active_count' => $activeCount,
+                'title' => null,
+                'root_cause' => null,
+                'priority_steps' => [],
+                'affected_targets' => $activeLogs->pluck('target_name')->filter()->unique()->values()->all(),
+                'analyzed_at' => null,
+                'message' => 'AI API Key belum dikonfigurasi pada .env server.',
+            ];
+        }
+
+        $incidentLines = $activeLogs->map(function (ErrorLog $log): string {
+            $timeWib = ($log->last_occurred_at ?? $log->occurred_at)?->copy()->timezone('Asia/Jakarta')->format('d/m H:i');
+            $snippet = mb_substr(preg_replace('/\s+/', ' ', trim((string) ($log->technical_log ?? ''))) ?? '', 0, 140);
+
+            return sprintf(
+                '- [%s] %s | Kategori: %s | HTTP: %s | Waktu: %s WIB | Frekuensi: %dx | Log: %s',
+                strtoupper((string) $log->target_type),
+                $log->target_name,
+                $log->category,
+                $log->http_code ?: 'N/A',
+                $timeWib ?: '-',
+                (int) ($log->occurrence_count ?? 1),
+                $snippet !== '' ? $snippet : '-'
+            );
+        })->implode("\n");
+
+        $vpsWarningLines = VpsServer::query()
+            ->whereIn('status', ['warning', 'penuh', 'offline'])
+            ->limit(6)
+            ->get()
+            ->map(fn (VpsServer $vps): string => sprintf(
+                '- VPS %s (%s): status=%s, CPU=%.1f%%, RAM=%.1f%%, Disk=%.1f%%',
+                $vps->name,
+                $vps->host ?: '-',
+                $vps->status,
+                (float) $vps->cpu_usage,
+                (float) $vps->ram_usage,
+                (float) $vps->disk_usage
+            ))
+            ->implode("\n");
+
+        $prompt = implode("\n", array_filter([
+            'Kamu adalah Principal SRE & Infrastructure Analyst PT Ardata Media.',
+            'Terdapat beberapa insiden aktif bersamaan di dashboard monitoring. Korelasikan seluruh insiden lintas Website & VPS berikut untuk menemukan apakah ada AKAR MASALAH BERSAMA (shared host down, CPU/RAM VPS penuh menghantam beberapa web, DNS/SSL/Cloudflare putus serentak, database bottleneck, atau kampanye serangan massal).',
+            '',
+            'Daftar Insiden Aktif:',
+            $incidentLines,
+            $vpsWarningLines !== '' ? "\nKondisi Server VPS Bermasalah:\n".$vpsWarningLines : null,
+            '',
+            'Balas HANYA JSON valid (tanpa markdown) dengan skema persis:',
+            '{"has_correlation":true,"title":"Judul singkat pola korelasi (maks 8 kata)","root_cause":"Penjelasan 2-3 kalimat Bahasa Indonesia tentang akar masalah bersama dan hubungan antar target","priority_steps":["Langkah prioritas 1","Langkah prioritas 2","Langkah prioritas 3"]}',
+        ]));
+
+        $decoded = $this->requestJsonFromDeepSeek($prompt, timeout: 12, maxTokens: 320);
+        if (! is_array($decoded)) {
+            return [
+                'success' => false,
+                'has_correlation' => false,
+                'cached' => false,
+                'active_count' => $activeCount,
+                'title' => null,
+                'root_cause' => null,
+                'priority_steps' => [],
+                'affected_targets' => $activeLogs->pluck('target_name')->filter()->unique()->values()->all(),
+                'analyzed_at' => null,
+                'message' => 'Gagal mendapatkan analisa korelasi dari AI saat ini.',
+            ];
+        }
+
+        $steps = collect($decoded['priority_steps'] ?? [])
+            ->map(fn ($step): string => trim((string) $step))
+            ->filter(fn (string $step): bool => $step !== '')
+            ->take(4)
+            ->values()
+            ->all();
+
+        $result = [
+            'success' => true,
+            'has_correlation' => (bool) ($decoded['has_correlation'] ?? true),
+            'cached' => false,
+            'active_count' => $activeCount,
+            'title' => trim((string) ($decoded['title'] ?? 'Pola Gangguan Terkait Terdeteksi')),
+            'root_cause' => trim((string) ($decoded['root_cause'] ?? 'Beberapa target mengalami gangguan pada jendela waktu berdekatan.')),
+            'priority_steps' => $steps !== [] ? $steps : ['Periksa resource VPS & log web server utama sebelum menangani target satu per satu.'],
+            'affected_targets' => $activeLogs->pluck('target_name')->filter()->unique()->values()->all(),
+            'analyzed_at' => now()->timezone('Asia/Jakarta')->format('d M Y, H:i').' WIB',
+            'message' => 'Korelasi insiden lintas target berhasil dianalisa AI.',
+        ];
+
+        Cache::put($cacheKey, $result, now()->addMinutes(30));
+
+        return $result;
+    }
+
+    /**
+     * Peek cached cross-target correlation without spending tokens if not yet analyzed.
+     *
+     * @return array{
+     *     success: bool,
+     *     has_correlation: bool,
+     *     cached: bool,
+     *     active_count: int,
+     *     title: ?string,
+     *     root_cause: ?string,
+     *     priority_steps: array<int, string>,
+     *     affected_targets: array<int, string>,
+     *     analyzed_at: ?string,
+     *     message: string
+     * }
+     */
+    public function getCachedIncidentCorrelation(): array
+    {
+        $activeLogs = ErrorLog::query()
+            ->where('status', 'unresolved')
+            ->orderByDesc('last_occurred_at')
+            ->orderByDesc('id')
+            ->limit(15)
+            ->get();
+
+        $activeCount = $activeLogs->count();
+        if ($activeCount < 2) {
+            return [
+                'success' => true,
+                'has_correlation' => false,
+                'cached' => false,
+                'active_count' => $activeCount,
+                'title' => null,
+                'root_cause' => null,
+                'priority_steps' => [],
+                'affected_targets' => [],
+                'analyzed_at' => null,
+                'message' => $activeCount === 0
+                    ? 'Tidak ada insiden aktif. Korelasi AI akan siap saat minimal 2 target bermasalah bersamaan.'
+                    : 'Baru ada 1 insiden aktif. Korelasi AI aktif otomatis saat minimal 2 insiden terjadi bersamaan.',
+            ];
+        }
+
+        $fingerprintSeed = $activeLogs
+            ->map(fn (ErrorLog $log): string => implode(':', [
+                $log->id,
+                $log->category,
+                $log->occurrence_count,
+                $log->last_occurred_at?->timestamp ?? $log->occurred_at?->timestamp ?? 0,
+            ]))
+            ->implode('|');
+        $cacheKey = 'ai:incident-correlation:'.sha1($fingerprintSeed);
+
+        $cached = Cache::get($cacheKey);
+        if (is_array($cached)) {
+            $cached['cached'] = true;
+
+            return $cached;
+        }
+
+        return [
+            'success' => true,
+            'has_correlation' => false,
+            'cached' => false,
+            'active_count' => $activeCount,
+            'title' => null,
+            'root_cause' => null,
+            'priority_steps' => [],
+            'affected_targets' => $activeLogs->pluck('target_name')->filter()->unique()->values()->all(),
+            'analyzed_at' => null,
+            'message' => sprintf('Terdeteksi %d insiden aktif bersamaan. Klik "Analisa Korelasi AI" untuk mencari akar masalah bersama.', $activeCount),
+        ];
+    }
+
+    /**
+     * Extract compact visible plain text from an HTML response body for semantic AI inspection.
+     */
+    protected function extractVisibleText(string $html): string
+    {
+        $title = '';
+        if (preg_match('/<title\b[^>]*>(.*?)<\/title>/is', $html, $titleMatch) === 1) {
+            $title = trim(html_entity_decode(strip_tags($titleMatch[1]), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+        }
+
+        $cleaned = preg_replace('/<(script|style|noscript|svg|template)\b[^>]*>.*?<\/\1>/is', ' ', $html) ?? $html;
+        $cleaned = preg_replace('/<!--.*?-->/s', ' ', $cleaned) ?? $cleaned;
+        $plain = html_entity_decode(strip_tags($cleaned), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $plain = trim((string) preg_replace('/\s+/', ' ', $plain));
+
+        if ($title !== '' && ! str_starts_with(mb_strtolower($plain), mb_strtolower($title))) {
+            $plain = trim($title.' — '.$plain);
+        }
+
+        return $plain;
     }
 
     /**

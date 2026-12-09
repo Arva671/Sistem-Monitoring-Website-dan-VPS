@@ -19,7 +19,6 @@
  * Bisa juga override manual lewat query string, contoh:
  *   http://127.0.0.1:9001/penuh?disk=98&ram=91&cpu=85
  */
-
 header('Content-Type: application/json; charset=utf-8');
 
 $expectedToken = getenv('DUMMY_VPS_TOKEN');

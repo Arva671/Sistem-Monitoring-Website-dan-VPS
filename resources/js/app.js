@@ -477,6 +477,7 @@ Alpine.data('websitePage', (config = {}) => ({
   isAnalyzing: false,
   isResolving: false,
   isRechecking: false,
+  scanningDefaceId: null,
 
   get formAction() {
     return this.isEdit && this.editId
@@ -549,6 +550,53 @@ Alpine.data('websitePage', (config = {}) => ({
 
   async analyzeAiLog() {
     return runAiDiagnosisOnDrawer(this, 'debugLog');
+  },
+
+  async scanDefacement(websiteId, url) {
+    if (!websiteId || !url || this.scanningDefaceId) return;
+    this.scanningDefaceId = websiteId;
+
+    const csrfToken = document
+      .querySelector('meta[name="csrf-token"]')
+      ?.getAttribute('content');
+
+    try {
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+          ...(csrfToken ? { 'X-CSRF-TOKEN': csrfToken } : {}),
+        },
+        body: JSON.stringify({}),
+      });
+
+      const data = await response.json().catch(() => ({}));
+      const ok = response.ok && Boolean(data.success);
+
+      window.dispatchEvent(
+        new CustomEvent('notify', {
+          detail: {
+            message:
+              data.message ||
+              (ok ? 'Scan defacement AI selesai.' : 'Gagal menjalankan scan defacement AI.'),
+            type: ok ? (data.is_suspicious ? 'error' : 'success') : 'error',
+          },
+        })
+      );
+
+      if (ok) {
+        setTimeout(() => window.location.reload(), 1100);
+      }
+    } catch {
+      window.dispatchEvent(
+        new CustomEvent('notify', {
+          detail: { message: 'Gagal menghubungi server untuk scan defacement AI.', type: 'error' },
+        })
+      );
+    } finally {
+      this.scanningDefaceId = null;
+    }
   },
 }));
 
@@ -1006,6 +1054,73 @@ Alpine.data('seoPage', (config = {}) => ({
       );
     } finally {
       this.testingGscId = null;
+    }
+  },
+}));
+
+Alpine.data('incidentCorrelationPanel', (initialState = {}, correlateUrl = '/dashboard/correlate') => ({
+  correlation: {
+    has_correlation: false,
+    cached: false,
+    active_count: 0,
+    title: null,
+    root_cause: null,
+    priority_steps: [],
+    affected_targets: [],
+    analyzed_at: null,
+    message: '',
+    ...initialState,
+  },
+  correlateUrl,
+  isLoading: false,
+
+  async analyzeCorrelation() {
+    if (this.isLoading || !this.correlateUrl) return;
+    this.isLoading = true;
+
+    const csrfToken = document
+      .querySelector('meta[name="csrf-token"]')
+      ?.getAttribute('content');
+
+    try {
+      const response = await fetch(this.correlateUrl, {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+          ...(csrfToken ? { 'X-CSRF-TOKEN': csrfToken } : {}),
+        },
+        body: JSON.stringify({ force: true }),
+      });
+
+      const data = await response.json().catch(() => ({}));
+      const ok = response.ok && Boolean(data.success);
+
+      if (ok) {
+        this.correlation = {
+          ...this.correlation,
+          ...data,
+        };
+      }
+
+      window.dispatchEvent(
+        new CustomEvent('notify', {
+          detail: {
+            message:
+              data.message ||
+              (ok ? 'Analisa korelasi insiden AI selesai.' : 'Gagal menganalisa korelasi insiden.'),
+            type: ok ? 'success' : 'error',
+          },
+        })
+      );
+    } catch {
+      window.dispatchEvent(
+        new CustomEvent('notify', {
+          detail: { message: 'Gagal menghubungi server untuk analisa korelasi AI.', type: 'error' },
+        })
+      );
+    } finally {
+      this.isLoading = false;
     }
   },
 }));

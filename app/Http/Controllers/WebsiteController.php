@@ -16,6 +16,7 @@ use App\Services\WebsiteMonitorService;
 use App\Support\MonitorFormat;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 
@@ -236,6 +237,21 @@ class WebsiteController extends Controller
         $checked = $this->websiteMonitorService->checkWebsite($website);
 
         return back()->with('success', 'Pengecekan website "'.$checked->name.'" selesai.');
+    }
+
+    public function checkDefacement(Request $request, Website $website): JsonResponse|RedirectResponse
+    {
+        $result = $this->websiteMonitorService->scanSemanticDefacement($website);
+
+        if ($request->expectsJson()) {
+            return response()->json($result, $result['success'] ? 200 : 422);
+        }
+
+        if (! $result['success']) {
+            return back()->with('error', $result['message']);
+        }
+
+        return back()->with($result['is_suspicious'] ? 'error' : 'success', $result['message']);
     }
 
     public function toggleMaintenance(Website $website): RedirectResponse

@@ -52,4 +52,8 @@ return [
         'endpoint' => env('SERPAPI_ENDPOINT', 'https://serpapi.com/search.json'),
     ],
 
+    'cron' => [
+        'secret' => env('CRON_SECRET'),
+    ],
+
 ];

@@ -312,6 +312,20 @@
                                         <button
                                             type="button"
                                             class="icon-button"
+                                            title="Scan Defacement & Konten Judi/Spam (AI)"
+                                            aria-label="Scan Defacement AI"
+                                            :disabled="scanningDefaceId === {{ $website['id'] }}"
+                                            @click="scanDefacement({{ $website['id'] }}, '{{ route('websites.check-defacement', $website['id']) }}')"
+                                        >
+                                            <svg aria-hidden="true" class="icon" :class="scanningDefaceId === {{ $website['id'] }} ? 'spin-icon' : ''" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                                                <path d="M12 3l7 3v5c0 5-3.5 8.8-7 10-3.5-1.2-7-5-7-10V6l7-3z"></path>
+                                                <path d="m9.5 12 1.8 1.8 3.5-3.8"></path>
+                                            </svg>
+                                        </button>
+
+                                        <button
+                                            type="button"
+                                            class="icon-button"
                                             title="Detail Debug"
                                             aria-label="Detail Debug"
                                             @click="openDebug(@js($debugPayloads[$website['id']]))"

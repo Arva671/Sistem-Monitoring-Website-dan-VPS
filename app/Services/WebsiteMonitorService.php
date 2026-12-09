@@ -2,9 +2,11 @@
 
 namespace App\Services;
 
+use App\Models\ErrorLog;
 use App\Models\MonitoringLog;
 use App\Models\Website;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
 use Symfony\Component\HttpFoundation\Response as SymfonyResponse;
 use Throwable;
@@ -442,6 +444,36 @@ class WebsiteMonitorService
                         break;
                     }
 
+                    $semanticScan = ! $website->is_maintenance
+                        ? (new AiDiagnosisService)->detectSemanticDefacement($currentUrl, $website->name, $body)
+                        : null;
+
+                    if (
+                        $semanticScan !== null
+                        && ($semanticScan['is_suspicious'] ?? false)
+                        && in_array($semanticScan['confidence'] ?? 'low', ['high', 'medium'], true)
+                    ) {
+                        $liveStatus = 'down';
+                        $contentStatus = 'invalid';
+                        $aiSummary = (new AiDiagnosisService)->formatDefacementSummary($semanticScan);
+
+                        $this->incidentService->recordOrUpdateIncident('website', $website->id, $targetDisplay, [
+                            'category' => 'content_defaced',
+                            'http_code' => $this->formatHttpCode($httpStatus).' (Defaced)',
+                            'response_time_ms' => $responseTimeMs,
+                            'initial_url' => $targetUrl,
+                            'technical_log' => implode("\n", [
+                                sprintf('GET %s HTTP/1.1', $this->extractPath($currentUrl)),
+                                sprintf('HTTP/1.1 %s', $this->formatHttpCode($httpStatus)),
+                                sprintf('Deteksi AI Semantik: %s (%s)', strtoupper((string) ($semanticScan['category'] ?? 'defacement')), strtoupper((string) ($semanticScan['confidence'] ?? 'medium'))),
+                                'Temuan AI: '.($semanticScan['reason'] ?? 'Konten halaman mencurigakan.'),
+                                'Cuplikan Teks: '.($semanticScan['snippet'] ?? '-'),
+                            ]),
+                            'ai_summary' => $aiSummary,
+                        ]);
+                        break;
+                    }
+
                     $liveStatus = 'online';
                     $contentStatus = 'valid';
                     $redirectTargetUrl = null;
@@ -497,6 +529,182 @@ class WebsiteMonitorService
             'detected_tech_stack' => $detectedTechStack,
             'ai_summary' => $aiSummary,
         ];
+    }
+
+    /**
+     * Run an on-demand AI semantic defacement scan against a website's live HTTP 200 content.
+     *
+     * @return array{
+     *     success: bool,
+     *     is_suspicious: bool,
+     *     category: string,
+     *     confidence: string,
+     *     reason: string,
+     *     advice: string,
+     *     error_log_id: ?int,
+     *     message: string
+     * }
+     */
+    public function scanSemanticDefacement(Website $website): array
+    {
+        $ai = new AiDiagnosisService;
+        if (! $ai->isConfigured()) {
+            return [
+                'success' => false,
+                'is_suspicious' => false,
+                'category' => 'clean',
+                'confidence' => 'low',
+                'reason' => '',
+                'advice' => '',
+                'error_log_id' => null,
+                'message' => 'API Key AI belum dikonfigurasi pada file .env server.',
+            ];
+        }
+
+        $targetUrl = trim((string) $website->url);
+        $targetDisplay = parse_url($targetUrl, PHP_URL_HOST) ?: $website->name;
+        $startNs = hrtime(true);
+
+        try {
+            $response = Http::timeout(10)
+                ->connectTimeout(5)
+                ->withoutVerifying()
+                ->withOptions([
+                    'allow_redirects' => ['max' => 5],
+                ])
+                ->withHeaders([
+                    'User-Agent' => 'ArdataMonitor/1.0 (+PT Ardata Media Semantic Guard)',
+                    'Accept' => 'text/html,application/xhtml+xml,*/*;q=0.8',
+                ])
+                ->get($targetUrl);
+
+            $responseTimeMs = (int) round((hrtime(true) - $startNs) / 1_000_000);
+            $httpStatus = $response->status();
+
+            if ($httpStatus < 200 || $httpStatus >= 400) {
+                return [
+                    'success' => false,
+                    'is_suspicious' => false,
+                    'category' => 'clean',
+                    'confidence' => 'low',
+                    'reason' => '',
+                    'advice' => '',
+                    'error_log_id' => null,
+                    'message' => sprintf('Target mengembalikan HTTP %d sehingga konten tidak bisa dipindai AI.', $httpStatus),
+                ];
+            }
+
+            $body = (string) $response->body();
+            $scan = $ai->detectSemanticDefacement($targetUrl, $website->name, $body, forceRefresh: true);
+            if ($scan === null) {
+                return [
+                    'success' => false,
+                    'is_suspicious' => false,
+                    'category' => 'clean',
+                    'confidence' => 'low',
+                    'reason' => '',
+                    'advice' => '',
+                    'error_log_id' => null,
+                    'message' => 'Teks halaman terlalu sedikit atau AI sedang gagal merespons.',
+                ];
+            }
+
+            $isSuspiciousAlert = ($scan['is_suspicious'] ?? false)
+                && in_array($scan['confidence'] ?? 'low', ['high', 'medium'], true);
+
+            $errorLogId = null;
+            if ($isSuspiciousAlert) {
+                $aiSummary = $ai->formatDefacementSummary($scan);
+                $log = $this->incidentService->recordOrUpdateIncident('website', $website->id, $targetDisplay, [
+                    'category' => 'content_defaced',
+                    'http_code' => $this->formatHttpCode($httpStatus).' (Defaced)',
+                    'response_time_ms' => $responseTimeMs,
+                    'initial_url' => $targetUrl,
+                    'technical_log' => implode("\n", [
+                        sprintf('GET %s HTTP/1.1', $this->extractPath($targetUrl)),
+                        sprintf('HTTP/1.1 %s', $this->formatHttpCode($httpStatus)),
+                        sprintf('Deteksi AI Semantik: %s (%s)', strtoupper((string) ($scan['category'] ?? 'defacement')), strtoupper((string) ($scan['confidence'] ?? 'medium'))),
+                        'Temuan AI: '.($scan['reason'] ?? 'Konten halaman mencurigakan.'),
+                        'Cuplikan Teks: '.($scan['snippet'] ?? '-'),
+                    ]),
+                    'ai_summary' => $aiSummary,
+                ]);
+                $errorLogId = $log->id;
+
+                $website->update([
+                    'http_status' => $httpStatus,
+                    'live_status' => 'down',
+                    'content_status' => 'invalid',
+                    'response_time_ms' => $responseTimeMs,
+                    'last_checked_at' => now(),
+                ]);
+
+                return [
+                    'success' => true,
+                    'is_suspicious' => true,
+                    'category' => $scan['category'],
+                    'confidence' => $scan['confidence'],
+                    'reason' => $scan['reason'],
+                    'advice' => $scan['advice'],
+                    'error_log_id' => $errorLogId,
+                    'message' => sprintf(
+                        'Peringatan! AI mendeteksi indikasi %s (%s): %s',
+                        strtoupper($scan['category']),
+                        strtoupper($scan['confidence']),
+                        $scan['reason']
+                    ),
+                ];
+            }
+
+            $this->incidentService->resolveTargetIncidents(
+                'website',
+                $website->id,
+                $targetDisplay,
+                'Konten lolos scan AI semantik (Aman)',
+                ['content_defaced'],
+                false
+            );
+
+            $stillHasOtherIncident = ErrorLog::query()
+                ->where('target_type', 'website')
+                ->where('target_id', $website->id)
+                ->where('status', 'unresolved')
+                ->whereIn('category', ['website_down', 'redirect_detected'])
+                ->exists();
+
+            if (! $stillHasOtherIncident) {
+                $website->update([
+                    'http_status' => $httpStatus,
+                    'live_status' => 'online',
+                    'content_status' => 'valid',
+                    'response_time_ms' => $responseTimeMs,
+                    'consecutive_failures' => 0,
+                    'last_checked_at' => now(),
+                ]);
+            }
+
+            return [
+                'success' => true,
+                'is_suspicious' => false,
+                'category' => $scan['category'],
+                'confidence' => $scan['confidence'],
+                'reason' => $scan['reason'],
+                'advice' => $scan['advice'],
+                'error_log_id' => null,
+                'message' => 'Konten Aman — AI tidak menemukan indikasi judi, phishing, atau defacement: '.$scan['reason'],
+            ];
+        } catch (Throwable $e) {
+            return [
+                'success' => false,
+                'is_suspicious' => false,
+                'category' => 'clean',
+                'confidence' => 'low',
+                'reason' => '',
+                'advice' => '',
+                'error_log_id' => null,
+                'message' => 'Gagal mengakses website target: '.$this->cleanExceptionMessage($e->getMessage()),
+            ];
+        }
     }
 
     /**
@@ -703,7 +911,7 @@ class WebsiteMonitorService
     /**
      * Inspect SSL certificate expiration for HTTPS URLs.
      *
-     * @return array{expires_at: \Illuminate\Support\Carbon|null, days_remaining: int|null}
+     * @return array{expires_at: Carbon|null, days_remaining: int|null}
      */
     protected function inspectSslCertificate(string $url): array
     {
@@ -754,7 +962,7 @@ class WebsiteMonitorService
                 return ['expires_at' => null, 'days_remaining' => null];
             }
 
-            $expiresAt = \Illuminate\Support\Carbon::createFromTimestamp($validTo);
+            $expiresAt = Carbon::createFromTimestamp($validTo);
             $daysRemaining = (int) now()->startOfDay()->diffInDays($expiresAt->copy()->startOfDay(), false);
 
             return [

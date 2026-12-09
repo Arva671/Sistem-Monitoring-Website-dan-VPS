@@ -8,10 +8,12 @@ use App\Models\ErrorLog;
 use App\Models\MonitoringLog;
 use App\Models\VpsServer;
 use App\Models\Website;
+use App\Services\AiDiagnosisService;
 use App\Support\MonitorFormat;
 use Carbon\Carbon;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Symfony\Component\Process\PhpExecutableFinder;
@@ -92,8 +94,51 @@ class DashboardController extends Controller
         $latestLogs = ErrorLogResource::collection($latestLogModels)->resolve();
         $dashboardAnalytics = $this->buildDashboardAnalytics($websites, $vpsModels, $kpis);
         $donuts = $this->buildDonutCharts($websites, $kpis);
+        $seoSummary = $this->buildSeoSummary($websites);
+        $incidentCorrelation = (new AiDiagnosisService)->getCachedIncidentCorrelation();
 
-        return view('dashboard.index', compact('kpis', 'lastCheckedAt', 'vpsServers', 'latestLogs', 'dashboardAnalytics', 'donuts'));
+        return view('dashboard.index', compact(
+            'kpis',
+            'lastCheckedAt',
+            'vpsServers',
+            'latestLogs',
+            'dashboardAnalytics',
+            'donuts',
+            'seoSummary',
+            'incidentCorrelation'
+        ));
+    }
+
+    /**
+     * @param  Collection<int, Website>  $websites
+     * @return array{total: int, audited: int, healthy: int, indexed: int, blocked: int, deindexed: int}
+     */
+    protected function buildSeoSummary(Collection $websites): array
+    {
+        return [
+            'total' => $websites->count(),
+            'audited' => $websites->whereNotNull('seo_checked_at')->count(),
+            'healthy' => $websites->filter(function (Website $w): bool {
+                $metaLower = strtolower((string) $w->meta_robots);
+                $hasNoindex = str_contains($metaLower, 'noindex') || preg_match('/\bnone\b/', $metaLower) === 1;
+
+                return $w->seo_checked_at !== null
+                    && $w->robots_txt_allowed !== false
+                    && ! $hasNoindex
+                    && $w->canonical_status !== 'mismatch'
+                    && $w->google_index_status !== 'deindexed';
+            })->count(),
+            'indexed' => $websites->where('google_index_status', 'indexed')->count(),
+            'blocked' => $websites->filter(function (Website $w): bool {
+                $metaLower = strtolower((string) $w->meta_robots);
+                $hasNoindex = str_contains($metaLower, 'noindex') || preg_match('/\bnone\b/', $metaLower) === 1;
+
+                return $w->robots_txt_allowed === false
+                    || $hasNoindex
+                    || $w->canonical_status === 'mismatch';
+            })->count(),
+            'deindexed' => $websites->where('google_index_status', 'deindexed')->count(),
+        ];
     }
 
     /**
@@ -414,6 +459,14 @@ class DashboardController extends Controller
             'has_problem' => $problemWebsites > 0 || $warningVps > 0,
             'status_summary' => count($parts) > 0 ? implode(', ', $parts) : 'Belum ada target aktif',
         ]);
+    }
+
+    public function correlate(Request $request, AiDiagnosisService $aiDiagnosisService): JsonResponse
+    {
+        $forceRefresh = $request->boolean('force', true);
+        $result = $aiDiagnosisService->correlateActiveIncidents($forceRefresh);
+
+        return response()->json($result, $result['success'] ? 200 : 422);
     }
 
     protected function triggerDueChecksIfSchedulerIdle(): void

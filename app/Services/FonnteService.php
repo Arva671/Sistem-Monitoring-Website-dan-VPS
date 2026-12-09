@@ -70,6 +70,12 @@ class FonnteService
                 }
                 break;
 
+            case 'content_defaced':
+                $lines[] = 'Status: Indikasi Defacement / Konten Ilegal (Deteksi AI)';
+                $lines[] = 'Target: '.($log->initial_url ?: $log->target_name);
+                $lines[] = 'Kode HTTP: '.($log->http_code ?: '200 OK (Defaced)');
+                break;
+
             case 'website_down':
             default:
                 $lines[] = 'Status: Website tidak dapat diakses';
@@ -169,7 +175,7 @@ class FonnteService
         }
 
         $triggerEnabled = match ($log->category) {
-            'website_down' => $setting->trigger_website_down,
+            'website_down', 'content_defaced' => $setting->trigger_website_down,
             'redirect_detected' => $setting->trigger_redirect,
             'login_failed' => $setting->trigger_login_failed,
             'vps_resource_full' => $setting->trigger_vps_full,
@@ -350,6 +356,7 @@ class FonnteService
                 'login_failed' => 'Login Gagal',
                 'indexing_blocked' => 'Indexing Diblokir',
                 'seo_deindexed' => 'URL De-Index Google',
+                'content_defaced' => 'Defacement / Spam AI',
                 'vps_resource_full' => 'VPS Resource',
                 default => 'Website Down',
             };
@@ -374,6 +381,15 @@ class FonnteService
 
         if ($logs->count() > $maxItems) {
             $lines[] = sprintf('...dan %d insiden lainnya.', $logs->count() - $maxItems);
+        }
+
+        if ($unresolvedCount >= 2) {
+            $correlation = (new AiDiagnosisService)->getCachedIncidentCorrelation();
+            if (($correlation['has_correlation'] ?? false) && ! empty($correlation['root_cause'])) {
+                $lines[] = '';
+                $lines[] = 'Analisa Korelasi AI: '.($correlation['title'] ?? 'Insiden Serentak');
+                $lines[] = (string) $correlation['root_cause'];
+            }
         }
 
         $lines[] = '';
@@ -407,6 +423,7 @@ class FonnteService
         $enabledCategories = [];
         if ($setting->trigger_website_down) {
             $enabledCategories[] = 'website_down';
+            $enabledCategories[] = 'content_defaced';
         }
         if ($setting->trigger_redirect) {
             $enabledCategories[] = 'redirect_detected';

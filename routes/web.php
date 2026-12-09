@@ -1,9 +1,12 @@
 <?php
 
+use App\Http\Controllers\AuthController;
+use App\Http\Controllers\CronController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\ErrorLogController;
 use App\Http\Controllers\NotificationHistoryController;
 use App\Http\Controllers\SeoIndexingController;
+use App\Http\Controllers\UserManagementController;
 use App\Http\Controllers\VpsController;
 use App\Http\Controllers\WebsiteController;
 use App\Http\Controllers\WhatsappSettingController;
@@ -11,6 +14,7 @@ use Illuminate\Support\Facades\Route;
 
 // Dashboard Overview
 Route::get('/', [DashboardController::class, 'index'])->name('dashboard');
+Route::post('/dashboard/correlate', [DashboardController::class, 'correlate'])->name('dashboard.correlate');
 Route::get('/monitoring/status', [DashboardController::class, 'status'])->name('monitoring.status');
 
 // Manajemen Website
@@ -20,6 +24,7 @@ Route::post('/websites/check-all', [WebsiteController::class, 'checkAll'])->name
 Route::put('/websites/{website}', [WebsiteController::class, 'update'])->whereNumber('website')->name('websites.update');
 Route::delete('/websites/{website}', [WebsiteController::class, 'destroy'])->whereNumber('website')->name('websites.destroy');
 Route::post('/websites/{website}/check', [WebsiteController::class, 'check'])->whereNumber('website')->name('websites.check');
+Route::post('/websites/{website}/check-defacement', [WebsiteController::class, 'checkDefacement'])->whereNumber('website')->name('websites.check-defacement');
 Route::patch('/websites/{website}/maintenance', [WebsiteController::class, 'toggleMaintenance'])->whereNumber('website')->name('websites.maintenance');
 
 // SEO & Live Indexing Check
@@ -38,6 +43,7 @@ Route::delete('/seo-indexing/urls/{seoUrl}', [SeoIndexingController::class, 'des
 Route::post('/seo-indexing/test-serp', [SeoIndexingController::class, 'testSerp'])->name('seo.test-serp');
 Route::post('/seo-indexing/check-all', [SeoIndexingController::class, 'checkAll'])->name('seo.check-all');
 Route::post('/seo-indexing/{website}/check', [SeoIndexingController::class, 'check'])->whereNumber('website')->name('seo.check');
+Route::post('/seo-indexing/{website}/analyze', [SeoIndexingController::class, 'analyze'])->whereNumber('website')->name('seo.analyze');
 
 // Server VPS
 Route::get('/vps', [VpsController::class, 'index'])->name('vps.index');
@@ -61,3 +67,20 @@ Route::get('/whatsapp', [WhatsappSettingController::class, 'index'])->name('what
 Route::put('/whatsapp', [WhatsappSettingController::class, 'update'])->name('whatsapp.update');
 Route::post('/whatsapp/test', [WhatsappSettingController::class, 'test'])->name('whatsapp.test');
 Route::post('/whatsapp/recap', [WhatsappSettingController::class, 'sendRecap'])->name('whatsapp.recap');
+
+// Autentikasi & Manajemen Akun
+Route::get('/login', [AuthController::class, 'showLogin'])->name('login');
+Route::post('/login', [AuthController::class, 'login'])->name('login.attempt');
+Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
+
+Route::get('/users', [UserManagementController::class, 'index'])->name('users.index');
+Route::post('/users', [UserManagementController::class, 'store'])->name('users.store');
+Route::patch('/users/{user}/role', [UserManagementController::class, 'updateRole'])->whereNumber('user')->name('users.role');
+Route::patch('/users/{user}/password', [UserManagementController::class, 'updatePassword'])->whereNumber('user')->name('users.password');
+Route::delete('/users/{user}', [UserManagementController::class, 'destroy'])->whereNumber('user')->name('users.destroy');
+
+// Cron Production (Terproteksi CRON_SECRET)
+Route::get('/cron/monitor', [CronController::class, 'monitor'])->name('cron.monitor');
+Route::get('/cron/seo', [CronController::class, 'seo'])->name('cron.seo');
+Route::get('/cron/recap', [CronController::class, 'recap'])->name('cron.recap');
+Route::get('/cron/prune', [CronController::class, 'prune'])->name('cron.prune');

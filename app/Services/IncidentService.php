@@ -26,7 +26,8 @@ class IncidentService
      *     response_time_ms?: int|null,
      *     initial_url?: string|null,
      *     redirect_url?: string|null,
-     *     technical_log?: string|null
+     *     technical_log?: string|null,
+     *     ai_summary?: string|null
      * }  $attributes
      */
     public function recordOrUpdateIncident(
@@ -39,6 +40,9 @@ class IncidentService
         $category = $attributes['category'];
         $fingerprint = ErrorLog::makeFingerprint($targetType, $targetId, $category);
         $now = now();
+        $providedAiSummary = isset($attributes['ai_summary']) && is_string($attributes['ai_summary']) && trim($attributes['ai_summary']) !== ''
+            ? trim($attributes['ai_summary'])
+            : null;
 
         $existing = ErrorLog::query()
             ->where('target_type', $targetType)
@@ -54,7 +58,7 @@ class IncidentService
             $nextLog = (string) ($attributes['technical_log'] ?? $existing->technical_log ?? '');
             $nextHttpCode = (string) ($attributes['http_code'] ?? $existing->http_code ?? '');
 
-            $existing->update([
+            $updateData = [
                 'target_name' => $targetName,
                 'fingerprint' => $fingerprint,
                 'http_code' => $attributes['http_code'] ?? $existing->http_code,
@@ -64,12 +68,19 @@ class IncidentService
                 'technical_log' => $attributes['technical_log'] ?? $existing->technical_log,
                 'occurrence_count' => $existing->occurrence_count + 1,
                 'last_occurred_at' => $now,
-            ]);
+            ];
+
+            if ($providedAiSummary !== null) {
+                $updateData['ai_summary'] = $providedAiSummary;
+                $updateData['ai_analyzed_at'] = $now;
+            }
+
+            $existing->update($updateData);
 
             $detailsChanged = $previousLog !== $nextLog || $previousHttpCode !== $nextHttpCode;
             $isStale = $existing->ai_analyzed_at === null || $existing->ai_analyzed_at->lt($now->copy()->subHours(6));
 
-            if (empty($existing->ai_summary) || $detailsChanged || $isStale) {
+            if ($providedAiSummary === null && (empty($existing->ai_summary) || $detailsChanged || $isStale)) {
                 AnalyzeErrorLogJob::dispatch($existing->id, $detailsChanged);
             }
 
@@ -90,6 +101,8 @@ class IncidentService
             'initial_url' => $attributes['initial_url'] ?? null,
             'redirect_url' => $attributes['redirect_url'] ?? null,
             'technical_log' => $attributes['technical_log'] ?? null,
+            'ai_summary' => $providedAiSummary,
+            'ai_analyzed_at' => $providedAiSummary !== null ? $now : null,
             'wa_sent' => false,
             'status' => 'unresolved',
             'occurrence_count' => 1,
@@ -97,7 +110,9 @@ class IncidentService
             'last_occurred_at' => $now,
         ]);
 
-        AnalyzeErrorLogJob::dispatch($log->id);
+        if ($providedAiSummary === null) {
+            AnalyzeErrorLogJob::dispatch($log->id);
+        }
 
         // Notifikasi WhatsApp tidak dikirim langsung per error;
         // seluruh insiden direkap otomatis setiap 3 jam melalui `monitor:whatsapp-recap`.

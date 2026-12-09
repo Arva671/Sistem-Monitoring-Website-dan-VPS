@@ -6,9 +6,11 @@ use App\Http\Requests\StoreSeoPropertyRequest;
 use App\Http\Requests\StoreSeoUrlsRequest;
 use App\Http\Requests\UpdateSeoPropertyRequest;
 use App\Http\Resources\SeoUrlResource;
+use App\Models\ErrorLog;
 use App\Models\SeoProperty;
 use App\Models\SeoUrl;
 use App\Models\Website;
+use App\Services\AiDiagnosisService;
 use App\Services\GoogleSearchConsoleService;
 use App\Services\SeoIndexingService;
 use App\Services\SerperSearchService;
@@ -315,6 +317,95 @@ class SeoIndexingController extends Controller
         $checked = $this->seoIndexingService->checkWebsite($website);
 
         return back()->with('success', 'Audit SEO & Live Indexing untuk "'.$checked->name.'" selesai.');
+    }
+
+    public function analyze(
+        Request $request,
+        Website $website,
+        AiDiagnosisService $aiDiagnosisService
+    ): JsonResponse|RedirectResponse {
+        $force = $request->boolean('force');
+
+        $seoLog = ErrorLog::query()
+            ->where('target_type', 'website')
+            ->where('target_id', $website->id)
+            ->whereIn('category', ['seo_deindexed', 'indexing_blocked'])
+            ->orderByDesc('last_occurred_at')
+            ->orderByDesc('id')
+            ->first();
+
+        if ($seoLog) {
+            $result = $aiDiagnosisService->analyzeIncident($seoLog, $force);
+            $fresh = $seoLog->fresh();
+            $payload = [
+                'success' => $result['success'],
+                'summary' => $fresh?->ai_summary,
+                'analyzed_at' => $fresh?->ai_analyzed_at
+                    ? MonitorFormat::drawerTimestamp($fresh->ai_analyzed_at)
+                    : null,
+                'message' => $result['message'],
+            ];
+
+            if ($request->expectsJson()) {
+                return response()->json($payload, $result['success'] ? 200 : 422);
+            }
+
+            return back()->with($result['success'] ? 'success' : 'error', $result['message']);
+        }
+
+        if (! $aiDiagnosisService->isConfigured()) {
+            $msg = 'AI_API_KEY belum dikonfigurasi pada environment.';
+            if ($request->expectsJson()) {
+                return response()->json(['success' => false, 'message' => $msg], 422);
+            }
+
+            return back()->with('error', $msg);
+        }
+
+        $aiResult = $aiDiagnosisService->analyzeSeoCheck($website->url, [
+            'http_status' => $website->http_status,
+            'meta_robots' => $website->meta_robots,
+            'robots_txt_allowed' => $website->robots_txt_allowed,
+            'canonical_status' => $website->canonical_status,
+            'canonical_url' => $website->canonical_url,
+            'google_index_status' => $website->google_index_status,
+            'seo_issues' => $website->seo_issues ?? [],
+        ]);
+
+        if (! is_array($aiResult)) {
+            $msg = 'Gagal mendapatkan analisa SEO dari AI DeepSeek.';
+            if ($request->expectsJson()) {
+                return response()->json(['success' => false, 'message' => $msg], 422);
+            }
+
+            return back()->with('error', $msg);
+        }
+
+        $lines = [];
+        if (! empty($aiResult['summary'])) {
+            $lines[] = 'Ringkasan AI:';
+            $lines[] = $aiResult['summary'];
+        }
+        if (! empty($aiResult['issues'])) {
+            $lines[] = '';
+            $lines[] = 'Temuan & Langkah Perbaikan:';
+            foreach ($aiResult['issues'] as $idx => $issue) {
+                $lines[] = ($idx + 1).'. '.$issue;
+            }
+        }
+
+        $summaryText = trim(implode("\n", $lines)) ?: 'Analisa SEO selesai: tidak ditemukan masalah krusial.';
+
+        if ($request->expectsJson()) {
+            return response()->json([
+                'success' => true,
+                'summary' => $summaryText,
+                'analyzed_at' => MonitorFormat::drawerTimestamp(now()),
+                'message' => 'Analisa AI DeepSeek untuk SEO berhasil dibuat.',
+            ]);
+        }
+
+        return back()->with('success', 'Analisa AI DeepSeek untuk SEO selesai.');
     }
 
     public function destroyUrl(SeoUrl $seoUrl): RedirectResponse

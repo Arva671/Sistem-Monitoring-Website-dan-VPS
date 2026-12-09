@@ -88,6 +88,55 @@
             </div>
         </section>
 
+        <section aria-label="Ringkasan SEO dan Live Indexing">
+            <header class="section-header" style="margin-bottom: 10px;">
+                <div>
+                    <h2>Ringkasan SEO &amp; Live Indexing</h2>
+                    <p>Status keterindeksan URL, meta robots, dan deteksi de-index Google pada {{ $seoSummary['total'] }} website</p>
+                </div>
+                <a class="text-link" href="{{ route('seo.index') }}">
+                    Kelola SEO &amp; Indexing
+                    <svg aria-hidden="true" class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M4.5 12h14m-5-5 5 5-5 5"></path>
+                    </svg>
+                </a>
+            </header>
+
+            <div class="panel server-summary">
+                <div class="tone-accent">
+                    <span>
+                        <span class="status-dot"></span>
+                        Website Diaudit
+                    </span>
+                    <strong class="mono">{{ $seoSummary['audited'] }} / {{ $seoSummary['total'] }}</strong>
+                </div>
+
+                <div class="tone-ok">
+                    <span>
+                        <span class="status-dot"></span>
+                        URL Terindeks / Aman
+                    </span>
+                    <strong class="mono">{{ $seoSummary['indexed'] > 0 ? $seoSummary['indexed'] : $seoSummary['healthy'] }}</strong>
+                </div>
+
+                <div class="tone-warn">
+                    <span>
+                        <span class="status-dot"></span>
+                        Diblokir Teknis
+                    </span>
+                    <strong class="mono">{{ $seoSummary['blocked'] }}</strong>
+                </div>
+
+                <div class="tone-danger">
+                    <span>
+                        <span class="status-dot"></span>
+                        De-Index Google
+                    </span>
+                    <strong class="mono">{{ $seoSummary['deindexed'] }}</strong>
+                </div>
+            </div>
+        </section>
+
         <section aria-label="Ringkasan pemantauan">
             <div class="dashboard-analytics-grid" x-data="dashboardOverview(@js($dashboardAnalytics))">
                 {{-- Kolom Kiri: Diagram Batang Interaktif --}}
@@ -303,6 +352,72 @@
                         </div>
                     </article>
                 </div>
+            </div>
+        </section>
+
+        <section
+            class="panel ai-correlation-panel"
+            x-data="incidentCorrelationPanel(@js($incidentCorrelation), '{{ route('dashboard.correlate') }}')"
+        >
+            <header class="ai-correlation-head">
+                <div class="ai-diagnosis-title">
+                    <svg aria-hidden="true" class="icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                        <circle cx="6" cy="6" r="3"></circle>
+                        <circle cx="18" cy="6" r="3"></circle>
+                        <circle cx="12" cy="18" r="3"></circle>
+                        <path d="M8.5 7.5 11 15"></path>
+                        <path d="M15.5 7.5 13 15"></path>
+                        <path d="M9 6h6"></path>
+                    </svg>
+                    <div>
+                        <div class="ai-correlation-title-row">
+                            <h2>Korelasi Insiden Lintas Target (AI)</h2>
+                            <span
+                                class="badge mono"
+                                :class="correlation.active_count >= 2 ? (correlation.has_correlation ? 'tone-danger' : 'tone-warn') : 'tone-ok'"
+                                x-text="correlation.active_count + ' Insiden Aktif'"
+                            >{{ $incidentCorrelation['active_count'] }} Insiden Aktif</span>
+                        </div>
+                        <p x-text="correlation.analyzed_at ? ('Terakhir dianalisa ' + correlation.analyzed_at + (correlation.cached ? ' (Cache)' : '')) : 'Analisa otomatis hubungan antar gangguan Website &amp; VPS yang terjadi bersamaan'"></p>
+                    </div>
+                </div>
+
+                <button
+                    type="button"
+                    class="ai-action-button"
+                    :disabled="isLoading || correlation.active_count < 2"
+                    @click="analyzeCorrelation()"
+                >
+                    <svg aria-hidden="true" class="icon" :class="isLoading ? 'spin-icon' : ''" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M19.5 10A7.7 7.7 0 0 0 6 6.5L4 9m0 0V4m0 5h5m-4.5 5A7.7 7.7 0 0 0 18 17.5l2-2.5m0 0v5m0-5h-5"></path>
+                    </svg>
+                    <span x-text="isLoading ? 'Mengkorelasikan...' : (correlation.has_correlation ? 'Analisa Ulang Korelasi' : 'Analisa Korelasi AI')">Analisa Korelasi AI</span>
+                </button>
+            </header>
+
+            <div class="ai-correlation-body" x-show="correlation.has_correlation" x-cloak>
+                <div class="ai-correlation-summary">
+                    <strong x-text="correlation.title"></strong>
+                    <p x-text="correlation.root_cause"></p>
+                    <div class="ai-correlation-targets" x-show="Array.isArray(correlation.affected_targets) && correlation.affected_targets.length > 0">
+                        <span class="ai-correlation-label">Target Terdampak:</span>
+                        <template x-for="target in correlation.affected_targets" :key="target">
+                            <span class="badge tone-neutral mono" x-text="target"></span>
+                        </template>
+                    </div>
+                </div>
+                <div class="ai-correlation-steps" x-show="Array.isArray(correlation.priority_steps) && correlation.priority_steps.length > 0">
+                    <span class="ai-correlation-label">Prioritas Penanganan Cepat:</span>
+                    <ol>
+                        <template x-for="(step, idx) in correlation.priority_steps" :key="idx">
+                            <li x-text="step"></li>
+                        </template>
+                    </ol>
+                </div>
+            </div>
+
+            <div class="ai-correlation-empty" x-show="!correlation.has_correlation">
+                <p x-text="correlation.message">{{ $incidentCorrelation['message'] }}</p>
             </div>
         </section>
 

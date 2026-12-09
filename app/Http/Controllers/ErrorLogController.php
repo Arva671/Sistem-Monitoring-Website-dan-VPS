@@ -98,6 +98,7 @@ class ErrorLogController extends Controller
             'website_down' => 'Website Down',
             'redirect_detected' => 'Redirect ke URL Asing',
             'login_failed' => 'Login/Backend Gagal',
+            'content_defaced' => 'Indikasi Defacement / Spam (AI)',
             'vps_resource_full' => 'Resource VPS Penuh',
         ];
 

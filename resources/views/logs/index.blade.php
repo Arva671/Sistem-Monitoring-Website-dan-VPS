@@ -47,6 +47,7 @@
                             <option value="" @selected($filters['category'] === '')>Semua Kategori Masalah</option>
                             <option value="redirect_detected" @selected($filters['category'] === 'redirect_detected')>Redirect ke URL Asing</option>
                             <option value="website_down" @selected($filters['category'] === 'website_down')>Website Down</option>
+                            <option value="content_defaced" @selected($filters['category'] === 'content_defaced')>Indikasi Defacement / Spam (AI)</option>
                             <option value="login_failed" @selected($filters['category'] === 'login_failed')>Login/Backend Gagal</option>
                             <option value="vps_resource_full" @selected($filters['category'] === 'vps_resource_full')>Resource VPS Penuh</option>
                         </select>

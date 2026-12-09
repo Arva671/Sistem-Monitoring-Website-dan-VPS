@@ -218,6 +218,11 @@ class MonitorFormat
                 'tone' => 'tone-danger',
                 'isWarn' => false,
             ],
+            'content_defaced' => [
+                'label' => $context === 'dashboard' ? 'Defacement / Spam AI' : 'Indikasi Defacement / Spam (AI)',
+                'tone' => 'tone-danger',
+                'isWarn' => false,
+            ],
             'vps_resource_full' => [
                 'label' => $context === 'dashboard' ? 'VPS Resource Penuh' : 'Resource VPS Penuh',
                 'tone' => 'tone-warn',

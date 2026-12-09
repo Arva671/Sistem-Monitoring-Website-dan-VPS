@@ -83,6 +83,7 @@ class ErrorLogResource extends JsonResource
                 $this->http_code ?: 'Autentikasi Gagal'
             ),
             'vps_resource_full' => $lines[1] ?? $lines[0] ?? 'Penggunaan sumber daya melewati ambang batas',
+            'content_defaced' => $lines[2] ?? $lines[0] ?? 'Konten HTTP 200 terindikasi defacement / spam oleh AI',
             'website_down' => sprintf(
                 'GET %s — %s',
                 parse_url((string) $this->initial_url, PHP_URL_PATH) ?: '/',

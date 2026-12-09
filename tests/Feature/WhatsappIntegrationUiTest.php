@@ -101,4 +101,3 @@ class WhatsappIntegrationUiTest extends TestCase
         $this->assertTrue($dispatch['sent']);
     }
 }
-

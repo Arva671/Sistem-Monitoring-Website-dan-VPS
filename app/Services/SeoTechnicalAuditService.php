@@ -212,7 +212,7 @@ class SeoTechnicalAuditService
         $port = isset($parts['port']) ? ':'.$parts['port'] : '';
         $robotsUrl = sprintf('%s://%s%s/robots.txt', $scheme, $host, $port);
 
-        $path = ($parts['path'] ?? '/') !== '' ? (string) $parts['path'] : '/';
+        $path = (string) (($parts['path'] ?? '') !== '' ? $parts['path'] : '/');
         $query = isset($parts['query']) && $parts['query'] !== '' ? '?'.$parts['query'] : '';
         $pathWithQuery = $path.$query;
 

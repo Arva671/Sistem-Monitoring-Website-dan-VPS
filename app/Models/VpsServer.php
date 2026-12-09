@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Casts\SafeEncryptedString;
 use App\Models\Concerns\HasMonitoringSchedule;
+use App\Services\VpsMonitorService;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -104,7 +105,7 @@ class VpsServer extends Model
         $status = (string) ($this->status ?? 'pending');
 
         if ($status === 'warning' && $this->last_checked_at !== null) {
-            $resourceStatus = \App\Services\VpsMonitorService::evaluateResourceStatus(
+            $resourceStatus = VpsMonitorService::evaluateResourceStatus(
                 (float) ($this->cpu_usage ?? 0),
                 (float) ($this->ram_usage ?? 0),
                 (float) ($this->disk_usage ?? 0),

@@ -193,6 +193,25 @@
                         </svg>
                     @endif
                 </a>
+
+                <a
+                    href="{{ route('users.index') }}"
+                    title="Manajemen Akun"
+                    @if(request()->routeIs('users.*')) aria-current="page" @endif
+                >
+                    <svg aria-hidden="true" class="icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
+                        <circle cx="9" cy="7" r="4"></circle>
+                        <path d="M22 21v-2a4 4 0 0 0-3-3.87"></path>
+                        <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
+                    </svg>
+                    <span>Manajemen Akun</span>
+                    @if(request()->routeIs('users.*'))
+                        <svg aria-hidden="true" class="icon nav-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="m9 6.5 5.5 5.5L9 17.5"></path>
+                        </svg>
+                    @endif
+                </a>
             </nav>
 
             <footer class="sidebar-footer">
@@ -204,12 +223,38 @@
                     </div>
                 </div>
 
-                <div class="profile" title="Admin IT • PT Ardata Media">
-                    <span class="initials" aria-hidden="true">AI</span>
-                    <div>
-                        <strong>Admin IT • PT Ardata Media</strong>
-                        <small>Pengelola pemantauan</small>
+                @php
+                    $navUser = auth()->user();
+                    $navInitials = $navUser
+                        ? strtoupper(mb_substr($navUser->name, 0, 2))
+                        : 'AI';
+                @endphp
+                <div class="profile" title="{{ $navUser ? $navUser->name : 'Admin IT • PT Ardata Media' }}">
+                    <span class="initials" aria-hidden="true">{{ $navInitials }}</span>
+                    <div style="flex: 1; min-width: 0;">
+                        <strong>{{ $navUser ? $navUser->name : 'Admin IT • PT Ardata Media' }}</strong>
+                        <small>{{ $navUser ? strtoupper($navUser->role ?? 'admin') : 'Pengelola pemantauan' }}</small>
                     </div>
+                    @if($navUser)
+                        <form method="POST" action="{{ route('logout') }}" style="display: inline;">
+                            @csrf
+                            <button type="submit" class="icon-button" title="Keluar" aria-label="Keluar">
+                                <svg aria-hidden="true" class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                    <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
+                                    <polyline points="16 17 21 12 16 7"></polyline>
+                                    <line x1="21" y1="12" x2="9" y2="12"></line>
+                                </svg>
+                            </button>
+                        </form>
+                    @else
+                        <a href="{{ route('login') }}" class="icon-button" title="Masuk" aria-label="Masuk">
+                            <svg aria-hidden="true" class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"></path>
+                                <polyline points="10 17 15 12 10 7"></polyline>
+                                <line x1="15" y1="12" x2="3" y2="12"></line>
+                            </svg>
+                        </a>
+                    @endif
                 </div>
             </footer>
         </aside>
