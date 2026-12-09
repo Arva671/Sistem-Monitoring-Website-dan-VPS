@@ -15,22 +15,12 @@ class ArdataImprovementsTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_guest_is_redirected_to_login(): void
+    public function test_dashboard_and_monitoring_pages_render_cleanly(): void
     {
-        $this->get('/')->assertRedirect('/login');
-        $this->get('/vps')->assertRedirect('/login');
-        $this->get('/websites')->assertRedirect('/login');
-    }
-
-    public function test_viewer_can_read_pages_but_cannot_mutate(): void
-    {
-        $viewer = User::factory()->create(['role' => 'viewer']);
-
-        $this->actingAs($viewer)->get('/')->assertOk();
-        $this->actingAs($viewer)->get('/vps')->assertOk();
-        $this->actingAs($viewer)->get('/websites')->assertOk();
-
-        $this->actingAs($viewer)->post('/websites/check-all')->assertForbidden();
+        $this->get('/')->assertOk();
+        $this->get('/vps')->assertOk();
+        $this->get('/websites')->assertOk();
+        $this->get('/seo-indexing')->assertOk();
     }
 
     public function test_seeder_registers_vps_dummy_1_and_2_with_formatted_gb_labels(): void

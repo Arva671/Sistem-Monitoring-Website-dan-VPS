@@ -192,21 +192,7 @@ class VpsMonitorService
                 'last_checked_at' => now(),
             ]);
 
-            $aiService = new AiDiagnosisService;
-            $aiVpsResult = $aiService->analyzeVpsCheck(
-                $vps->name,
-                $vps->ip_address,
-                $cpu,
-                $ram,
-                $disk,
-                $threshold,
-                $uptime
-            );
-
             $summaryText = sprintf('CPU %.0f%% • RAM %.0f%% • Disk %.0f%%', $cpu, $ram, $disk);
-            if ($aiVpsResult !== null && $aiVpsResult['summary'] !== '') {
-                $summaryText = '['.$aiService->activeProviderLabel().'] '.$aiVpsResult['summary'].' ('.$summaryText.')';
-            }
             $this->recordTelemetry($vps->fresh(), $isHealthy, $elapsedMs, $summaryText);
 
             if ($isThresholdBreached) {

@@ -79,6 +79,7 @@ class MonitoringWorkflowTest extends TestCase
         $this->assertSame(0, AlertHistory::query()->where('alert_type', 'incident')->count());
 
         // Run 3: website recovers with WordPress HTML -> auto-detected stack, resolved log, no individual recovery spam
+        Http::swap(new \Illuminate\Http\Client\Factory);
         Http::fake([
             'https://ardatamedia.co.id*' => Http::response(
                 '<html><head><link rel="stylesheet" href="/wp-content/themes/ardata/style.css"></head><body>PT Ardata Media</body></html>',

@@ -129,25 +129,6 @@ class SeoIndexingService
 
         $elapsedMs = (int) round((hrtime(true) - $startNs) / 1_000_000);
 
-        $aiService = new AiDiagnosisService;
-        $aiSeoResult = $aiService->analyzeSeoCheck($website->url, [
-            'http_status' => $httpStatus,
-            'meta_robots' => $metaRobots ?? 'index, follow',
-            'canonical_url' => $canonicalUrl,
-            'canonical_status' => $canonicalStatus,
-            'robots_txt_allowed' => $robotsAllowed,
-            'google_index_status' => $googleIndexStatus,
-            'detected_issues' => $issues,
-        ]);
-
-        if ($aiSeoResult !== null && ! empty($aiSeoResult['issues'])) {
-            foreach ($aiSeoResult['issues'] as $aiIssue) {
-                if (! in_array($aiIssue, $issues, true)) {
-                    $issues[] = '['.$aiService->activeProviderLabel().'] '.$aiIssue;
-                }
-            }
-        }
-
         $updateData = [
             'canonical_url' => $canonicalUrl,
             'canonical_status' => $canonicalStatus,
@@ -172,12 +153,9 @@ class SeoIndexingService
         $website->update($updateData);
 
         $isSeoHealthy = ! $hasNoindex && $robotsAllowed && $googleIndexStatus !== 'deindexed' && ($httpStatus === null || $httpStatus === 200);
-        $defaultSeoSummary = $isSeoHealthy
+        $seoSummary = $isSeoHealthy
             ? 'SEO & Indexing normal (Canonical: '.$canonicalStatus.', Robots: OK)'
             : implode(' ', array_slice($issues, 0, 2));
-        $seoSummary = ($aiSeoResult !== null && $aiSeoResult['summary'] !== '')
-            ? '['.$aiService->activeProviderLabel().'] '.$aiSeoResult['summary']
-            : $defaultSeoSummary;
 
         MonitoringLog::query()->create([
             'target_type' => 'website',
@@ -196,7 +174,7 @@ class SeoIndexingService
                 'robots_txt_allowed' => $robotsAllowed,
                 'meta_robots' => $metaRobots,
                 'google_index_status' => $googleIndexStatus,
-                'engine' => $aiService->isConfigured() ? $aiService->activeProviderLabel() : 'Standard Probe',
+                'engine' => 'Laravel HTTP Probe',
             ],
             'checked_at' => now(),
         ]);

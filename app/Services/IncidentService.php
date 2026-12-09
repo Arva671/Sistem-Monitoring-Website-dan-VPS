@@ -67,10 +67,10 @@ class IncidentService
             ]);
 
             $detailsChanged = $previousLog !== $nextLog || $previousHttpCode !== $nextHttpCode;
-            $isStale = $existing->ai_analyzed_at === null || $existing->ai_analyzed_at->lt($now->copy()->subMinutes(30));
+            $isStale = $existing->ai_analyzed_at === null || $existing->ai_analyzed_at->lt($now->copy()->subHours(6));
 
             if (empty($existing->ai_summary) || $detailsChanged || $isStale) {
-                AnalyzeErrorLogJob::dispatch($existing->id, true);
+                AnalyzeErrorLogJob::dispatch($existing->id, $detailsChanged);
             }
 
             // Notifikasi WhatsApp tidak dikirim langsung per error;

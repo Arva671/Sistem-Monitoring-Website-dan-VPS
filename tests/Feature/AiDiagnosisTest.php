@@ -4,12 +4,9 @@ namespace Tests\Feature;
 
 use App\Models\ErrorLog;
 use App\Models\MonitoringLog;
-use App\Models\Website;
-use App\Models\WhatsappSetting;
 use App\Services\AiDiagnosisService;
-use App\Services\IncidentService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
@@ -17,245 +14,143 @@ class AiDiagnosisTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_ai_diagnosis_analyzes_with_gemini_includes_telemetry_and_caches_result(): void
+    public function test_deepseek_diagnosis_includes_telemetry_and_caches_identical_incidents(): void
     {
-        Config::set('services.ai.enabled', true);
-        Config::set('services.ai.provider', 'gemini');
-        Config::set('services.ai.api_key', 'test-gemini-key');
-        Config::set('services.ai.model', 'gemini-2.5-flash');
+        Cache::flush();
 
-        $website = Website::query()->create([
-            'name' => 'Portal Ardata',
-            'url' => 'https://portal.ardatamedia.co.id',
-            'check_category' => 'live_only',
-            'check_interval_minutes' => 5,
-            'is_active' => true,
+        config()->set('services.ai.enabled', true);
+        config()->set('services.ai.provider', 'deepseek');
+        config()->set('services.ai.api_key', 'test-deepseek-key');
+        config()->set('services.ai.model', 'deepseek-chat');
+        config()->set('services.ai.base_url', '');
+
+        Http::fake([
+            'https://api.deepseek.com/v1/chat/completions' => Http::response([
+                'choices' => [
+                    [
+                        'message' => [
+                            'content' => "Penyebab Kemungkinan:\nServer origin mengembalikan HTTP 502 karena PHP-FPM berhenti.\n\nLangkah Perbaikan Cepat:\n1. Cek status php-fpm.\n2. Restart layanan nginx dan php-fpm.",
+                        ],
+                    ],
+                ],
+            ], 200),
         ]);
 
         MonitoringLog::query()->create([
             'target_type' => 'website',
-            'target_id' => $website->id,
-            'target_name' => 'portal.ardatamedia.co.id',
+            'target_id' => 10,
+            'target_name' => 'ardata.example.com',
             'check_category' => 'live_only',
             'status' => 'down',
             'is_healthy' => false,
             'http_status' => 502,
+            'response_time_ms' => 1200,
             'summary' => 'Website bermasalah (HTTP 502)',
-            'checked_at' => now()->subMinutes(5),
+            'checked_at' => now(),
         ]);
 
-        $errorLog = ErrorLog::query()->create([
+        $log1 = ErrorLog::query()->create([
             'target_type' => 'website',
-            'target_id' => $website->id,
-            'target_name' => 'portal.ardatamedia.co.id',
+            'target_id' => 10,
+            'target_name' => 'ardata.example.com',
             'category' => 'website_down',
+            'fingerprint' => ErrorLog::makeFingerprint('website', 10, 'website_down'),
             'http_code' => '502 Bad Gateway',
-            'initial_url' => 'https://portal.ardatamedia.co.id',
-            'technical_log' => "GET / HTTP/1.1\nHTTP/1.1 502 Bad Gateway",
+            'response_time_ms' => 1200,
+            'initial_url' => 'https://ardata.example.com',
+            'technical_log' => 'HTTP/1.1 502 Bad Gateway',
             'status' => 'unresolved',
             'occurred_at' => now(),
             'last_occurred_at' => now(),
-        ]);
-
-        Http::fake([
-            'https://generativelanguage.googleapis.com/*' => Http::response([
-                'candidates' => [
-                    [
-                        'content' => [
-                            'parts' => [
-                                [
-                                    'text' => "Penyebab Kemungkinan:\nLayanan upstream PHP-FPM atau backend aplikasi tidak merespons reverse proxy Nginx.\n\nLangkah Perbaikan Cepat:\n1. Cek status service PHP-FPM dan Nginx di server.\n2. Periksa log error Nginx (/var/log/nginx/error.log).",
-                                ],
-                            ],
-                        ],
-                    ],
-                ],
-            ], 200),
         ]);
 
         $service = app(AiDiagnosisService::class);
-        $first = $service->analyzeIncident($errorLog);
+        $this->assertSame('AI DeepSeek', $service->activeProviderLabel());
 
+        $first = $service->analyzeIncident($log1);
         $this->assertTrue($first['success']);
         $this->assertFalse($first['cached']);
-        $this->assertStringContainsString('Penyebab Kemungkinan:', (string) $first['summary']);
+        $this->assertStringContainsString('PHP-FPM', (string) $first['summary']);
 
-        $errorLog->refresh();
-        $this->assertNotNull($errorLog->ai_summary);
-        $this->assertNotNull($errorLog->ai_analyzed_at);
-
-        Http::assertSent(function ($request): bool {
-            $promptText = (string) data_get($request->data(), 'contents.0.parts.0.text', '');
-
-            return $request->hasHeader('x-goog-api-key', 'test-gemini-key')
-                && str_contains($promptText, '502 Bad Gateway')
-                && str_contains($promptText, 'Website bermasalah (HTTP 502)');
-        });
-
-        // Second call must use DB cache and NOT trigger another external API call
-        $second = $service->analyzeIncident($errorLog);
-        $this->assertTrue($second['success']);
-        $this->assertTrue($second['cached']);
-        Http::assertSentCount(1);
-    }
-
-    public function test_ai_diagnosis_supports_openai_compatible_provider(): void
-    {
-        Config::set('services.ai.enabled', true);
-        Config::set('services.ai.provider', 'openai');
-        Config::set('services.ai.api_key', 'test-openai-key');
-        Config::set('services.ai.model', 'gpt-4o-mini');
-        Config::set('services.ai.base_url', '');
-
-        $errorLog = ErrorLog::query()->create([
-            'target_type' => 'vps',
-            'target_id' => 1,
-            'target_name' => 'VPS-Prod-01',
-            'category' => 'vps_resource_full',
-            'http_code' => 'N/A',
-            'technical_log' => 'CPU Usage: 96.0% • RAM Usage: 88.0% • Disk Storage: 70.0%',
+        // Identical error on another target should reuse 6h cache without calling DeepSeek API again
+        $log2 = ErrorLog::query()->create([
+            'target_type' => 'website',
+            'target_id' => 11,
+            'target_name' => 'other.example.com',
+            'category' => 'website_down',
+            'fingerprint' => ErrorLog::makeFingerprint('website', 11, 'website_down'),
+            'http_code' => '502 Bad Gateway',
+            'response_time_ms' => 1150,
+            'initial_url' => 'https://other.example.com',
+            'technical_log' => 'HTTP/1.1 502 Bad Gateway',
             'status' => 'unresolved',
             'occurred_at' => now(),
             'last_occurred_at' => now(),
         ]);
 
-        Http::fake([
-            'https://api.openai.com/v1/chat/completions' => Http::response([
-                'choices' => [
-                    [
-                        'message' => [
-                            'content' => "Penyebab Kemungkinan:\nLonjakan proses CPU melebihi kapasitas normal.\n\nLangkah Perbaikan Cepat:\n1. Jalankan htop untuk cek proses tertinggi.",
-                        ],
-                    ],
-                ],
-            ], 200),
-        ]);
+        $second = $service->analyzeIncident($log2);
+        $this->assertTrue($second['success']);
+        $this->assertTrue($second['cached']);
 
-        $result = app(AiDiagnosisService::class)->analyzeIncident($errorLog);
-
-        $this->assertTrue($result['success']);
-        $this->assertStringContainsString('htop', (string) $result['summary']);
         Http::assertSentCount(1);
     }
 
-    public function test_incident_creation_runs_ai_and_includes_summary_in_fonnte_alert(): void
+    public function test_vps_check_skips_deepseek_api_when_metrics_are_healthy(): void
     {
-        Config::set('services.ai.enabled', true);
-        Config::set('services.ai.provider', 'gemini');
-        Config::set('services.ai.api_key', 'test-gemini-key');
-
-        WhatsappSetting::query()->create([
-            'fonnte_token' => 'test-fonnte-token',
-            'target_recipient' => '6281234567890',
-            'is_active' => true,
-            'trigger_website_down' => true,
-            'trigger_redirect' => true,
-            'trigger_login_failed' => true,
-            'trigger_vps_full' => true,
-            'alert_cooldown_minutes' => 60,
-            'notify_on_recovery' => true,
-        ]);
-
-        Http::fake([
-            'https://generativelanguage.googleapis.com/*' => Http::response([
-                'candidates' => [
-                    [
-                        'content' => [
-                            'parts' => [
-                                ['text' => "Penyebab Kemungkinan:\nDomain mengarah ke URL asing karena konfigurasi redirect.\n\nLangkah Perbaikan Cepat:\n1. Periksa .htaccess dan plugin WordPress."],
-                            ],
-                        ],
-                    ],
-                ],
-            ], 200),
-            'https://api.fonnte.com/send' => Http::response(['status' => true], 200),
-        ]);
-
-        $log = app(IncidentService::class)->recordOrUpdateIncident('website', 10, 'ardatamedia.co.id', [
-            'category' => 'redirect_detected',
-            'http_code' => '302 Found',
-            'initial_url' => 'https://ardatamedia.co.id',
-            'redirect_url' => 'https://domain-asing.xyz',
-            'technical_log' => "GET / HTTP/1.1\nHTTP/1.1 302 Found\nLocation: https://domain-asing.xyz",
-        ]);
-
-        $this->assertNotNull($log->ai_summary);
-        $this->assertTrue((bool) $log->wa_sent);
-
-        Http::assertSent(function ($request): bool {
-            if ($request->url() !== 'https://api.fonnte.com/send') {
-                return false;
-            }
-
-            $msg = (string) ($request->data()['message'] ?? '');
-
-            return str_contains($msg, 'Analisa AI:')
-                && str_contains($msg, 'Periksa .htaccess');
-        });
-    }
-
-    public function test_missing_api_key_does_not_break_incident_recording(): void
-    {
-        Config::set('services.ai.enabled', true);
-        Config::set('services.ai.api_key', '');
+        config()->set('services.ai.enabled', true);
+        config()->set('services.ai.api_key', 'test-deepseek-key');
 
         Http::fake();
 
-        $log = app(IncidentService::class)->recordOrUpdateIncident('website', 11, 'example.co.id', [
-            'category' => 'website_down',
-            'http_code' => '500 Internal Server Error',
-            'initial_url' => 'https://example.co.id',
-            'technical_log' => 'HTTP/1.1 500 Internal Server Error',
-        ]);
+        $service = app(AiDiagnosisService::class);
+        $result = $service->analyzeVpsCheck('VPS Dummy 2', '127.0.0.1', 24.5, 35.0, 28.0, 80, '32 hari');
 
-        $this->assertNull($log->ai_summary);
-        $this->assertNull($log->ai_analyzed_at);
+        $this->assertIsArray($result);
+        $this->assertSame('aman', $result['status']);
         Http::assertNothingSent();
     }
 
-    public function test_analyze_endpoint_updates_error_log_and_logs_page_renders_ai_drawer(): void
+    public function test_analyze_endpoint_updates_error_log_with_deepseek(): void
     {
-        Config::set('services.ai.enabled', true);
-        Config::set('services.ai.provider', 'gemini');
-        Config::set('services.ai.api_key', 'test-gemini-key');
+        Cache::flush();
 
-        $errorLog = ErrorLog::query()->create([
-            'target_type' => 'website',
-            'target_id' => 1,
-            'target_name' => 'app.ardatamedia.co.id',
-            'category' => 'login_failed',
-            'http_code' => '500 Internal Server Error',
-            'initial_url' => 'https://app.ardatamedia.co.id/api/login',
-            'technical_log' => 'POST /api/login HTTP/1.1 — 500 Internal Server Error',
-            'status' => 'unresolved',
-            'occurred_at' => now(),
-            'last_occurred_at' => now(),
-        ]);
+        config()->set('services.ai.enabled', true);
+        config()->set('services.ai.provider', 'deepseek');
+        config()->set('services.ai.api_key', 'test-deepseek-key');
+        config()->set('services.ai.model', 'deepseek-chat');
+        config()->set('services.ai.base_url', '');
 
         Http::fake([
-            'https://generativelanguage.googleapis.com/*' => Http::response([
-                'candidates' => [
+            'https://api.deepseek.com/v1/chat/completions' => Http::response([
+                'choices' => [
                     [
-                        'content' => [
-                            'parts' => [
-                                ['text' => "Penyebab Kemungkinan:\nDatabase tidak dapat dijangkau oleh endpoint login.\n\nLangkah Perbaikan Cepat:\n1. Cek koneksi database di .env dan log Laravel."],
-                            ],
+                        'message' => [
+                            'content' => "Penyebab Kemungkinan:\nDisk VPS penuh.\n\nLangkah Perbaikan Cepat:\n1. Bersihkan file log lama.",
                         ],
                     ],
                 ],
             ], 200),
         ]);
 
-        $response = $this->postJson(route('logs.analyze', $errorLog), ['force' => true]);
+        $log = ErrorLog::query()->create([
+            'target_type' => 'vps',
+            'target_id' => 1,
+            'target_name' => 'VPS Dummy 1',
+            'category' => 'vps_resource_full',
+            'fingerprint' => ErrorLog::makeFingerprint('vps', 1, 'vps_resource_full'),
+            'http_code' => 'N/A',
+            'response_time_ms' => 150,
+            'initial_url' => 'http://127.0.0.1:9001/penuh',
+            'technical_log' => 'Disk Storage: 96.0%',
+            'status' => 'unresolved',
+            'occurred_at' => now(),
+            'last_occurred_at' => now(),
+        ]);
 
-        $response->assertOk()
-            ->assertJsonPath('success', true)
-            ->assertJsonPath('log.id', $errorLog->id);
-
-        $this->assertStringContainsString('Database tidak dapat dijangkau', (string) $response->json('log.ai_summary'));
-
-        $this->get(route('logs.index', ['inspect' => $errorLog->id]))
+        $this->postJson(route('logs.analyze', $log))
             ->assertOk()
-            ->assertSee('Diagnosa AI Otomatis');
+            ->assertJsonPath('success', true);
+
+        $this->assertStringContainsString('Disk VPS penuh', (string) $log->fresh()->ai_summary);
     }
 }

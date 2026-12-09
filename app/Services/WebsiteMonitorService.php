@@ -445,20 +445,7 @@ class WebsiteMonitorService
                     $liveStatus = 'online';
                     $contentStatus = 'valid';
                     $redirectTargetUrl = null;
-                    $aiService = new AiDiagnosisService;
-                    $aiWebResult = $aiService->analyzeWebCheck(
-                        $website->url,
-                        $httpStatus,
-                        $response->headers(),
-                        $body,
-                        null,
-                        $responseTimeMs
-                    );
-                    $detectedTechStack = ($aiWebResult['tech_stack'] ?? null)
-                        ?? $this->detectTechStack($response->headers(), $body);
-                    if ($aiWebResult !== null && $aiWebResult['summary'] !== '') {
-                        $aiSummary = '['.$aiService->activeProviderLabel().'] '.$aiWebResult['summary'];
-                    }
+                    $detectedTechStack = $this->detectTechStack($response->headers(), $body);
                 } else {
                     $liveStatus = 'down';
                     $contentStatus = 'down';
