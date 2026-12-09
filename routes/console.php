@@ -18,3 +18,7 @@ Schedule::command('monitor:whatsapp-recap')
 
 Schedule::command('monitor:prune-logs --days=30')
     ->dailyAt('02:00');
+
+Schedule::command('seo:check-indexing --limit=50')
+    ->hourly()
+    ->withoutOverlapping(20);

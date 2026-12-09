@@ -23,7 +23,19 @@ Route::post('/websites/{website}/check', [WebsiteController::class, 'check'])->w
 Route::patch('/websites/{website}/maintenance', [WebsiteController::class, 'toggleMaintenance'])->whereNumber('website')->name('websites.maintenance');
 
 // SEO & Live Indexing Check
+Route::get('/seo', fn () => redirect()->route('seo.index'));
 Route::get('/seo-indexing', [SeoIndexingController::class, 'index'])->name('seo.index');
+Route::get('/seo-indexing/export', [SeoIndexingController::class, 'export'])->name('seo.export');
+Route::post('/seo-indexing/properties', [SeoIndexingController::class, 'storeProperty'])->name('seo.properties.store');
+Route::put('/seo-indexing/properties/{seoProperty}', [SeoIndexingController::class, 'updateProperty'])->whereNumber('seoProperty')->name('seo.properties.update');
+Route::delete('/seo-indexing/properties/{seoProperty}', [SeoIndexingController::class, 'destroyProperty'])->whereNumber('seoProperty')->name('seo.properties.destroy');
+Route::post('/seo-indexing/properties/{seoProperty}/test-gsc', [SeoIndexingController::class, 'testPropertyGsc'])->whereNumber('seoProperty')->name('seo.properties.test-gsc');
+Route::post('/seo-indexing/properties/{seoProperty}/sync-sitemap', [SeoIndexingController::class, 'syncSitemap'])->whereNumber('seoProperty')->name('seo.properties.sync-sitemap');
+Route::post('/seo-indexing/properties/{seoProperty}/check', [SeoIndexingController::class, 'checkProperty'])->whereNumber('seoProperty')->name('seo.properties.check');
+Route::post('/seo-indexing/urls', [SeoIndexingController::class, 'storeUrls'])->name('seo.urls.store');
+Route::post('/seo-indexing/urls/{seoUrl}/check', [SeoIndexingController::class, 'checkUrl'])->whereNumber('seoUrl')->name('seo.urls.check');
+Route::delete('/seo-indexing/urls/{seoUrl}', [SeoIndexingController::class, 'destroyUrl'])->whereNumber('seoUrl')->name('seo.urls.destroy');
+Route::post('/seo-indexing/test-serp', [SeoIndexingController::class, 'testSerp'])->name('seo.test-serp');
 Route::post('/seo-indexing/check-all', [SeoIndexingController::class, 'checkAll'])->name('seo.check-all');
 Route::post('/seo-indexing/{website}/check', [SeoIndexingController::class, 'check'])->whereNumber('website')->name('seo.check');
 

@@ -1,0 +1,97 @@
+<?php
+
+namespace App\Models;
+
+use App\Casts\SafeEncryptedString;
+use Carbon\Carbon;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+
+class SeoProperty extends Model
+{
+    public const DAILY_GSC_QUOTA_LIMIT = 2000;
+
+    protected $fillable = [
+        'website_id',
+        'name',
+        'base_url',
+        'gsc_site_url',
+        'sitemap_url',
+        'preferred_method',
+        'gsc_service_account_json',
+        'is_active',
+        'check_interval_minutes',
+        'daily_gsc_quota_used',
+        'quota_reset_date',
+        'last_synced_at',
+    ];
+
+    protected $hidden = [
+        'gsc_service_account_json',
+    ];
+
+    /**
+     * @return array<string, string>
+     */
+    protected function casts(): array
+    {
+        return [
+            'website_id' => 'integer',
+            'gsc_service_account_json' => SafeEncryptedString::class,
+            'is_active' => 'boolean',
+            'check_interval_minutes' => 'integer',
+            'daily_gsc_quota_used' => 'integer',
+            'quota_reset_date' => 'date',
+            'last_synced_at' => 'datetime',
+        ];
+    }
+
+    public function scopeActive(Builder $query): Builder
+    {
+        return $query->where('is_active', true);
+    }
+
+    public function website(): BelongsTo
+    {
+        return $this->belongsTo(Website::class, 'website_id');
+    }
+
+    public function urls(): HasMany
+    {
+        return $this->hasMany(SeoUrl::class, 'seo_property_id');
+    }
+
+    public function hasGscCredentials(): bool
+    {
+        return ! empty($this->gsc_service_account_json) && ! empty($this->gsc_site_url);
+    }
+
+    public function remainingDailyGscQuota(): int
+    {
+        $today = now()->timezone('UTC')->toDateString();
+        $resetDate = $this->quota_reset_date?->toDateString();
+
+        $used = $resetDate === $today ? (int) $this->daily_gsc_quota_used : 0;
+
+        return max(0, self::DAILY_GSC_QUOTA_LIMIT - $used);
+    }
+
+    public function isDueForCheck(?Carbon $now = null): bool
+    {
+        if ($this->is_active === false) {
+            return false;
+        }
+
+        $latestCheckedAt = $this->urls()->max('last_checked_at');
+        if ($latestCheckedAt === null) {
+            return $this->urls()->exists();
+        }
+
+        $interval = max(1, (int) ($this->check_interval_minutes ?? 1440));
+        $reference = $now ?? now();
+
+        return Carbon::parse($latestCheckedAt)->addMinutes($interval)->lte($reference);
+    }
+}

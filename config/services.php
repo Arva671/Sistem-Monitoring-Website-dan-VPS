@@ -42,4 +42,14 @@ return [
         'endpoint' => env('GOOGLE_CSE_ENDPOINT', 'https://www.googleapis.com/customsearch/v1'),
     ],
 
+    'serper' => [
+        'key' => env('SERPER_API_KEY'),
+        'endpoint' => env('SERPER_ENDPOINT', 'https://google.serper.dev/search'),
+    ],
+
+    'serpapi' => [
+        'key' => env('SERPAPI_KEY'),
+        'endpoint' => env('SERPAPI_ENDPOINT', 'https://serpapi.com/search.json'),
+    ],
+
 ];

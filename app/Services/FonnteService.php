@@ -253,6 +253,73 @@ class FonnteService
     }
 
     /**
+     * Dispatch an urgent WhatsApp SEO Live Indexing alert via Fonnte when a URL drops
+     * from indexed to de-indexed or suffers a critical indexing block (noindex / 404).
+     *
+     * @param  array<int, string>  $detailLines
+     * @return array{sent: bool, reason: string}
+     */
+    public function sendSeoAlert(
+        string $targetName,
+        int $seoUrlId,
+        string $statusHeading,
+        array $detailLines = []
+    ): array {
+        $setting = WhatsappSetting::current();
+        $token = $setting->safeFonnteToken();
+
+        if (! ($setting->is_active ?? true)) {
+            return ['sent' => false, 'reason' => 'Notifikasi WhatsApp Fonnte sedang dinonaktifkan.'];
+        }
+
+        if ($token === '' || empty($setting->target_recipient)) {
+            return ['sent' => false, 'reason' => 'Token Fonnte atau tujuan penerima belum dikonfigurasi.'];
+        }
+
+        $cooldown = max(1, (int) ($setting->alert_cooldown_minutes ?? 60));
+        if (! $this->isCooldownElapsed('seo', $seoUrlId, $cooldown)) {
+            return ['sent' => false, 'reason' => 'Notifikasi SEO ditahan sementara oleh jeda anti-spam.'];
+        }
+
+        $lines = [
+            '[PERINGATAN LIVE INDEXING SEO — PT ARDATA MEDIA]',
+            '',
+            'Status: '.$statusHeading,
+            'Target: '.$targetName,
+        ];
+
+        foreach ($detailLines as $detail) {
+            $clean = trim($detail);
+            if ($clean !== '') {
+                $lines[] = $clean;
+            }
+        }
+
+        $lines[] = 'Waktu Deteksi: '.$this->formatWibTimestamp(now());
+        $lines[] = '';
+        $lines[] = 'Mohon segera periksa menu Live Indexing SEO di Ardata Monitor.';
+
+        $message = implode("\n", $lines);
+        $dispatch = $this->dispatchToFonnte(
+            $token,
+            $setting->target_recipient,
+            $message,
+            [
+                'error_log_id' => null,
+                'target_type' => 'seo',
+                'target_id' => $seoUrlId,
+                'target_name' => $targetName,
+                'alert_type' => 'incident',
+            ]
+        );
+
+        return [
+            'sent' => $dispatch['success'],
+            'reason' => $dispatch['message'],
+        ];
+    }
+
+    /**
      * Build a consolidated 3-hour error recap message for PT Ardata Media.
      *
      * @param  Collection<int, ErrorLog>  $logs

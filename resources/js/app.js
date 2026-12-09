@@ -895,5 +895,120 @@ Alpine.data('whatsappPage', (config = {}) => ({
   },
 }));
 
+Alpine.data('seoPage', (config = {}) => ({
+  openPropertyModal: Boolean(config.reopenPropertyModal),
+  isEditProperty: false,
+  editPropertyId: null,
+  propForm: {
+    website_id: '',
+    name: '',
+    base_url: '',
+    gsc_site_url: '',
+    sitemap_url: '',
+    preferred_method: 'auto',
+    check_interval_minutes: 1440,
+    is_active: true,
+    has_gsc_credentials: false,
+  },
+
+  openUrlModal: Boolean(config.reopenUrlModal),
+  selectedPropertyId: config.selectedPropertyId || '',
+  openSerpModal: false,
+  serpTestUrl: '',
+  deletePropertyTarget: null,
+
+  detailUrl: null,
+  isSubmitting: false,
+  isRechecking: false,
+  testingGscId: null,
+
+  openCreateProperty() {
+    this.isEditProperty = false;
+    this.editPropertyId = null;
+    this.propForm = {
+      website_id: '',
+      name: '',
+      base_url: '',
+      gsc_site_url: '',
+      sitemap_url: '',
+      preferred_method: 'auto',
+      check_interval_minutes: 1440,
+      is_active: true,
+      has_gsc_credentials: false,
+    };
+    this.isSubmitting = false;
+    this.openPropertyModal = true;
+  },
+
+  openEditProperty(prop) {
+    this.isEditProperty = true;
+    this.editPropertyId = prop.id;
+    this.propForm = {
+      website_id: prop.website_id ? String(prop.website_id) : '',
+      name: prop.name || '',
+      base_url: prop.base_url || '',
+      gsc_site_url: prop.gsc_site_url || '',
+      sitemap_url: prop.sitemap_url || '',
+      preferred_method: prop.preferred_method || 'auto',
+      check_interval_minutes: Number(prop.check_interval_minutes || 1440),
+      is_active: Boolean(prop.is_active),
+      has_gsc_credentials: Boolean(prop.has_gsc_credentials),
+    };
+    this.isSubmitting = false;
+    this.openPropertyModal = true;
+  },
+
+  openDetail(item) {
+    this.isRechecking = false;
+    this.detailUrl = item;
+  },
+
+  closeDetail() {
+    this.detailUrl = null;
+  },
+
+  closeModals() {
+    if (this.isSubmitting) return;
+    this.openPropertyModal = false;
+    this.openUrlModal = false;
+    this.openSerpModal = false;
+    this.deletePropertyTarget = null;
+  },
+
+  async testGscConnection(propertyId) {
+    if (!propertyId || this.testingGscId) return;
+
+    this.testingGscId = propertyId;
+    const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content');
+
+    try {
+      const response = await fetch(`/seo-indexing/properties/${propertyId}/test-gsc`, {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          ...(csrfToken ? { 'X-CSRF-TOKEN': csrfToken } : {}),
+        },
+      });
+      const data = await response.json().catch(() => ({}));
+      window.dispatchEvent(
+        new CustomEvent('notify', {
+          detail: {
+            message: data.message || (response.ok ? 'Koneksi GSC berhasil.' : 'Uji koneksi GSC gagal.'),
+            type: response.ok && data.success ? 'success' : 'error',
+          },
+        })
+      );
+    } catch {
+      window.dispatchEvent(
+        new CustomEvent('notify', {
+          detail: { message: 'Gagal menghubungi server untuk uji GSC.', type: 'error' },
+        })
+      );
+    } finally {
+      this.testingGscId = null;
+    }
+  },
+}));
+
 window.Alpine = Alpine;
 Alpine.start();

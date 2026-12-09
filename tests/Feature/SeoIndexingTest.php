@@ -6,6 +6,7 @@ use App\Models\ErrorLog;
 use App\Models\User;
 use App\Models\Website;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
@@ -20,22 +21,24 @@ class SeoIndexingTest extends TestCase
         $this->actingAs($admin)
             ->get('/seo-indexing')
             ->assertOk()
-            ->assertSee('SEO &amp; Live Indexing Check', false);
+            ->assertSee('Live Indexing &amp; Technical SEO', false);
     }
 
-    public function test_seo_audit_checks_canonical_robots_and_google_deindex(): void
+    public function test_website_compatibility_check_uses_serper_without_google_cse(): void
     {
-        config()->set('services.google_cse.api_key', 'test-key');
-        config()->set('services.google_cse.cx', 'test-cx');
+        Cache::flush();
+
+        config()->set('services.serper.key', 'test-serper-key');
+        config()->set('services.serpapi.key', '');
 
         Http::fake([
             'https://ardata.example.com' => Http::response(
-                '<html><head><link rel="canonical" href="https://ardata.example.com/"></head><body>OK</body></html>',
+                '<html><head><title>Ardata</title><meta name="description" content="Desc"><link rel="canonical" href="https://ardata.example.com/"></head><body>OK</body></html>',
                 200
             ),
             'https://ardata.example.com/robots.txt' => Http::response("User-agent: *\nAllow: /", 200),
-            'https://www.googleapis.com/customsearch/v1*' => Http::response([
-                'searchInformation' => ['totalResults' => '0'],
+            'https://google.serper.dev/search' => Http::response([
+                'organic' => [],
             ], 200),
         ]);
 
@@ -65,5 +68,28 @@ class SeoIndexingTest extends TestCase
                 ->where('category', 'seo_deindexed')
                 ->exists()
         );
+    }
+
+    public function test_serper_endpoint_test_returns_indicative_json_result(): void
+    {
+        config()->set('services.serper.key', 'test-serper-key');
+
+        Http::fake([
+            'https://google.serper.dev/search' => Http::response([
+                'organic' => [
+                    ['position' => 1, 'title' => 'Ardata Media', 'link' => 'https://ardata.example.com/layanan'],
+                ],
+            ], 200),
+        ]);
+
+        $admin = User::factory()->create(['role' => 'admin']);
+
+        $this->actingAs($admin)
+            ->postJson(route('seo.test-serp'), ['url' => 'https://ardata.example.com/layanan'])
+            ->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('found', true)
+            ->assertJsonPath('is_indicative', true)
+            ->assertJsonPath('provider', 'serper');
     }
 }

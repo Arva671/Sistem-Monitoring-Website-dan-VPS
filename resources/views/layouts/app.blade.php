@@ -131,7 +131,7 @@
 
                 <a
                     href="{{ route('seo.index') }}"
-                    title="SEO & Live Indexing"
+                    title="Live Indexing SEO"
                     @if(request()->routeIs('seo.*')) aria-current="page" @endif
                 >
                     <svg aria-hidden="true" class="icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
@@ -139,7 +139,7 @@
                         <path d="m20 20-3.5-3.5"></path>
                         <path d="M8.5 11.2 10.2 13l3.3-3.6"></path>
                     </svg>
-                    <span>SEO &amp; Live Indexing</span>
+                    <span>Live Indexing SEO</span>
                     @if(request()->routeIs('seo.*'))
                         <svg aria-hidden="true" class="icon nav-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
                             <path d="m9 6.5 5.5 5.5L9 17.5"></path>
