@@ -93,4 +93,29 @@ class VpsServer extends Model
             return '';
         }
     }
+
+    /**
+     * Resolve the accurate display status so a VPS with plenty of free resources
+     * never misleadingly displays "warning" when the issue is an unreachable agent
+     * or a stale status value.
+     */
+    public function resolvedStatus(): string
+    {
+        $status = (string) ($this->status ?? 'pending');
+
+        if ($status === 'warning' && $this->last_checked_at !== null) {
+            $resourceStatus = \App\Services\VpsMonitorService::evaluateResourceStatus(
+                (float) ($this->cpu_usage ?? 0),
+                (float) ($this->ram_usage ?? 0),
+                (float) ($this->disk_usage ?? 0),
+                (int) ($this->threshold_percent ?? 85)
+            );
+
+            if ($resourceStatus === 'aman') {
+                return ((int) ($this->consecutive_failures ?? 0)) > 0 ? 'offline' : 'aman';
+            }
+        }
+
+        return $status;
+    }
 }

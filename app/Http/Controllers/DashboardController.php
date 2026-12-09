@@ -40,10 +40,10 @@ class DashboardController extends Controller
 
         $vpsModels = VpsServer::query()->orderBy('id')->get();
         $totalVps = $vpsModels->count();
-        $healthyVps = $vpsModels->where('status', 'aman')->count();
-        $warningVps = $vpsModels->whereIn('status', ['warning', 'penuh'])->count();
-        $criticalVps = $vpsModels->where('status', 'penuh')->count();
-        $pendingVps = $vpsModels->where('status', 'pending')->count();
+        $healthyVps = $vpsModels->filter(fn (VpsServer $s): bool => $s->resolvedStatus() === 'aman')->count();
+        $warningVps = $vpsModels->filter(fn (VpsServer $s): bool => in_array($s->resolvedStatus(), ['warning', 'penuh'], true))->count();
+        $criticalVps = $vpsModels->filter(fn (VpsServer $s): bool => $s->resolvedStatus() === 'penuh')->count();
+        $pendingVps = $vpsModels->filter(fn (VpsServer $s): bool => in_array($s->resolvedStatus(), ['pending', 'offline'], true))->count();
 
         $latestWebsiteCheck = Website::query()->max('last_checked_at');
         $latestVpsCheck = VpsServer::query()->max('last_checked_at');

@@ -18,7 +18,7 @@
         <header class="page-header">
             <div>
                 <h1>Integrasi WhatsApp (Fonnte)</h1>
-                <p>Pengaturan gateway notifikasi alert otomatis ke tim IT PT Ardata Media</p>
+                <p>Pengaturan gateway rekap notifikasi error otomatis setiap 3 jam ke tim IT PT Ardata Media</p>
             </div>
             <div class="header-actions">
                 <span class="badge {{ $gatewayBadge['tone'] }}">
@@ -47,7 +47,7 @@
                     </span>
                     <div>
                         <h2>Konfigurasi API Gateway Fonnte</h2>
-                        <p>Notifikasi WhatsApp dikirim otomatis saat Token Fonnte dan tujuan diisi.</p>
+                        <p>Error tidak dikirim satu per satu — seluruh gangguan direkap dan dikirim otomatis setiap 3 jam.</p>
                     </div>
                 </header>
 
@@ -202,7 +202,29 @@
                         </svg>
                         <span x-text="isTesting ? 'Mengirim Uji Coba...' : 'Kirim Pesan Uji Coba'">Kirim Pesan Uji Coba</span>
                     </button>
+
+                    <button
+                        type="button"
+                        class="button button-outline"
+                        @click="$refs.recapForm.submit()"
+                    >
+                        <svg aria-hidden="true" class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M12 8v4l3 3"></path>
+                            <circle cx="12" cy="12" r="9"></circle>
+                        </svg>
+                        <span>Kirim Rekap 3 Jam</span>
+                    </button>
                 </footer>
+            </form>
+
+            {{-- Dedicated POST form for Kirim Rekap 3 Jam --}}
+            <form
+                x-ref="recapForm"
+                method="POST"
+                action="{{ route('whatsapp.recap') }}"
+                class="hidden"
+            >
+                @csrf
             </form>
 
             {{-- Dedicated POST form for Kirim Pesan Uji Coba --}}

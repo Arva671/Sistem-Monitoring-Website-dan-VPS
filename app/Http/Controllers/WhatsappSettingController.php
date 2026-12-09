@@ -31,6 +31,7 @@ class WhatsappSettingController extends Controller
             ->values()
             ->map(function (AlertHistory $item): array {
                 $typeMeta = match ($item->alert_type) {
+                    'recap' => ['label' => 'Rekap Error 3 Jam', 'tone' => 'tone-warn'],
                     'recovery' => ['label' => 'Pemulihan Sistem', 'tone' => 'tone-ok'],
                     'test' => ['label' => 'Uji Coba Gateway', 'tone' => 'tone-accent'],
                     default => ['label' => 'Alert Insiden', 'tone' => 'tone-danger'],
@@ -102,5 +103,16 @@ class WhatsappSettingController extends Controller
         }
 
         return redirect()->route('whatsapp.index')->with('error', $result['message']);
+    }
+
+    public function sendRecap(): RedirectResponse
+    {
+        $result = $this->fonnteService->sendErrorRecap(3);
+
+        if ($result['sent']) {
+            return redirect()->route('whatsapp.index')->with('success', $result['reason']);
+        }
+
+        return redirect()->route('whatsapp.index')->with('error', $result['reason']);
     }
 }

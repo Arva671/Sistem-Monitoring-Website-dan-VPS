@@ -68,17 +68,17 @@ class MonitoringWorkflowTest extends TestCase
         $this->assertSame(1, $website->consecutive_failures);
         $this->assertSame(1, ErrorLog::query()->where('status', 'unresolved')->count());
         $this->assertSame(1, MonitoringLog::query()->where('target_type', 'website')->count());
-        $this->assertSame(1, AlertHistory::query()->where('alert_type', 'incident')->where('is_success', true)->count());
+        $this->assertSame(0, AlertHistory::query()->where('alert_type', 'incident')->count());
 
-        // Run 2: same redirect during cooldown -> deduplicated ErrorLog, no duplicate WA spam
+        // Run 2: same redirect -> deduplicated ErrorLog, still no immediate WA alert
         $this->artisan('monitor:run', ['--website' => $website->id, '--force' => true])->assertExitCode(0);
 
         $log = ErrorLog::query()->firstOrFail();
         $this->assertSame(2, $log->occurrence_count);
         $this->assertSame(1, ErrorLog::query()->count());
-        $this->assertSame(1, AlertHistory::query()->where('alert_type', 'incident')->count());
+        $this->assertSame(0, AlertHistory::query()->where('alert_type', 'incident')->count());
 
-        // Run 3: website recovers with WordPress HTML -> auto-detected stack, resolved log, recovery alert
+        // Run 3: website recovers with WordPress HTML -> auto-detected stack, resolved log, no individual recovery spam
         Http::fake([
             'https://ardatamedia.co.id*' => Http::response(
                 '<html><head><link rel="stylesheet" href="/wp-content/themes/ardata/style.css"></head><body>PT Ardata Media</body></html>',
@@ -96,7 +96,14 @@ class MonitoringWorkflowTest extends TestCase
         $this->assertSame(0, $website->consecutive_failures);
         $this->assertSame('resolved', $log->status);
         $this->assertNotNull($log->resolved_at);
-        $this->assertSame(1, AlertHistory::query()->where('alert_type', 'recovery')->where('is_success', true)->count());
+        $this->assertSame(0, AlertHistory::query()->where('alert_type', 'recovery')->count());
+
+        // Run 4: 3-hour WhatsApp recap sends 1 consolidated recap message
+        $this->artisan('monitor:whatsapp-recap')->assertExitCode(0);
+
+        $log->refresh();
+        $this->assertTrue((bool) $log->wa_sent);
+        $this->assertSame(1, AlertHistory::query()->where('alert_type', 'recap')->where('is_success', true)->count());
     }
 
     public function test_vps_threshold_check_records_telemetry_and_incident(): void

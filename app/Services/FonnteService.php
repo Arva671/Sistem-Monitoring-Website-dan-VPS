@@ -4,8 +4,11 @@ namespace App\Services;
 
 use App\Models\AlertHistory;
 use App\Models\ErrorLog;
+use App\Models\VpsServer;
+use App\Models\Website;
 use App\Models\WhatsappSetting;
 use Carbon\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Http;
 use Throwable;
 
@@ -245,6 +248,177 @@ class FonnteService
 
         return [
             'sent' => $dispatch['success'],
+            'reason' => $dispatch['message'],
+        ];
+    }
+
+    /**
+     * Build a consolidated 3-hour error recap message for PT Ardata Media.
+     *
+     * @param  Collection<int, ErrorLog>  $logs
+     */
+    public function buildRecapMessage(Collection $logs, Carbon $windowStart, Carbon $windowEnd, int $hours = 3): string
+    {
+        $startWib = $this->formatWibTimestamp($windowStart);
+        $endTimeWib = $windowEnd->copy()->timezone('Asia/Jakarta')->format('H:i').' WIB';
+
+        $unresolvedCount = $logs->where('status', 'unresolved')->count();
+        $resolvedCount = $logs->where('status', 'resolved')->count();
+
+        $lines = [
+            sprintf('[REKAP ERROR %d JAM — PT ARDATA MEDIA]', $hours),
+            '',
+            sprintf('Periode: %s – %s', $startWib, $endTimeWib),
+            sprintf('Total Insiden: %d (%d aktif, %d sudah pulih)', $logs->count(), $unresolvedCount, $resolvedCount),
+            '',
+            'Daftar Error:',
+        ];
+
+        $maxItems = 15;
+        $displayed = $logs->take($maxItems);
+
+        foreach ($displayed->values() as $idx => $log) {
+            $categoryLabel = match ($log->category) {
+                'redirect_detected' => 'Redirect Asing',
+                'login_failed' => 'Login Gagal',
+                'vps_resource_full' => 'VPS Resource',
+                default => 'Website Down',
+            };
+
+            $statusLabel = $log->status === 'resolved' ? 'Pulih' : 'Aktif';
+            $target = $log->target_name ?: ($log->initial_url ?: 'Target #'.$log->target_id);
+            $codePart = $log->http_code && $log->http_code !== 'N/A' ? ' | '.$log->http_code : '';
+            $freqPart = ($log->occurrence_count ?? 1) > 1 ? ' | '.$log->occurrence_count.'x' : '';
+            $timeWib = ($log->last_occurred_at ?? $log->occurred_at)?->copy()->timezone('Asia/Jakarta')->format('H:i');
+
+            $lines[] = sprintf(
+                '%d. [%s - %s] %s%s%s (%s WIB)',
+                $idx + 1,
+                $categoryLabel,
+                $statusLabel,
+                $target,
+                $codePart,
+                $freqPart,
+                $timeWib ?: '-'
+            );
+        }
+
+        if ($logs->count() > $maxItems) {
+            $lines[] = sprintf('...dan %d insiden lainnya.', $logs->count() - $maxItems);
+        }
+
+        $lines[] = '';
+        $lines[] = 'Mohon periksa menu Log Error & Debug di Ardata Monitor untuk detail lengkap dan penanganan.';
+
+        return implode("\n", $lines);
+    }
+
+    /**
+     * Collect errors from the last N hours and send one consolidated WhatsApp recap via Fonnte.
+     *
+     * @return array{sent: bool, count: int, reason: string}
+     */
+    public function sendErrorRecap(int $hours = 3): array
+    {
+        $setting = WhatsappSetting::current();
+        $token = $setting->safeFonnteToken();
+
+        if ($token === '' || empty($setting->target_recipient)) {
+            return [
+                'sent' => false,
+                'count' => 0,
+                'reason' => 'Token Fonnte atau tujuan penerima belum dikonfigurasi.',
+            ];
+        }
+
+        $hours = max(1, $hours);
+        $windowEnd = now();
+        $windowStart = $windowEnd->copy()->subHours($hours);
+
+        $enabledCategories = [];
+        if ($setting->trigger_website_down) {
+            $enabledCategories[] = 'website_down';
+        }
+        if ($setting->trigger_redirect) {
+            $enabledCategories[] = 'redirect_detected';
+        }
+        if ($setting->trigger_login_failed) {
+            $enabledCategories[] = 'login_failed';
+        }
+        if ($setting->trigger_vps_full) {
+            $enabledCategories[] = 'vps_resource_full';
+        }
+
+        if ($enabledCategories === []) {
+            return [
+                'sent' => false,
+                'count' => 0,
+                'reason' => 'Semua pemicu kategori notifikasi sedang dinonaktifkan.',
+            ];
+        }
+
+        $maintenanceWebsiteIds = Website::query()->where('is_maintenance', true)->pluck('id')->all();
+        $maintenanceVpsIds = VpsServer::query()->where('is_maintenance', true)->pluck('id')->all();
+
+        $logs = ErrorLog::query()
+            ->whereIn('category', $enabledCategories)
+            ->where(function ($query) use ($windowStart): void {
+                $query->where('last_occurred_at', '>=', $windowStart)
+                    ->orWhere('occurred_at', '>=', $windowStart);
+            })
+            ->orderByRaw("CASE WHEN status = 'unresolved' THEN 0 ELSE 1 END")
+            ->orderByDesc('last_occurred_at')
+            ->orderByDesc('id')
+            ->get()
+            ->reject(function (ErrorLog $log) use ($maintenanceWebsiteIds, $maintenanceVpsIds): bool {
+                if ($log->target_type === 'website' && in_array($log->target_id, $maintenanceWebsiteIds, true)) {
+                    return true;
+                }
+                if ($log->target_type === 'vps' && in_array($log->target_id, $maintenanceVpsIds, true)) {
+                    return true;
+                }
+
+                return false;
+            })
+            ->values();
+
+        if ($logs->isEmpty()) {
+            return [
+                'sent' => false,
+                'count' => 0,
+                'reason' => sprintf('Tidak ada error dalam %d jam terakhir. Rekap WhatsApp tidak dikirim.', $hours),
+            ];
+        }
+
+        $message = $this->buildRecapMessage($logs, $windowStart, $windowEnd, $hours);
+        $dispatch = $this->dispatchToFonnte(
+            $token,
+            $setting->target_recipient,
+            $message,
+            [
+                'error_log_id' => null,
+                'target_type' => 'system',
+                'target_id' => null,
+                'target_name' => sprintf('Rekap Error %d Jam', $hours),
+                'alert_type' => 'recap',
+            ]
+        );
+
+        if ($dispatch['success']) {
+            ErrorLog::query()
+                ->whereIn('id', $logs->pluck('id'))
+                ->update(['wa_sent' => true]);
+
+            return [
+                'sent' => true,
+                'count' => $logs->count(),
+                'reason' => sprintf('Rekap %d error (%d jam terakhir) berhasil dikirim ke %s.', $logs->count(), $hours, $setting->target_recipient),
+            ];
+        }
+
+        return [
+            'sent' => false,
+            'count' => $logs->count(),
             'reason' => $dispatch['message'],
         ];
     }

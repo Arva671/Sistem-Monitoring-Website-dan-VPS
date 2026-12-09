@@ -20,7 +20,7 @@ class NotificationHistoryController extends Controller
         }
 
         $alertType = $request->string('alert_type')->toString();
-        if (! in_array($alertType, ['incident', 'recovery', 'test'], true)) {
+        if (! in_array($alertType, ['recap', 'incident', 'recovery', 'test'], true)) {
             $alertType = '';
         }
 
@@ -62,6 +62,7 @@ class NotificationHistoryController extends Controller
 
         $alerts = $alertsQuery->limit(50)->get()->map(function (AlertHistory $item): array {
             $typeMeta = match ($item->alert_type) {
+                'recap' => ['label' => 'Rekap Error 3 Jam', 'tone' => 'tone-warn'],
                 'recovery' => ['label' => 'Pemulihan Sistem', 'tone' => 'tone-ok'],
                 'test' => ['label' => 'Uji Coba Gateway', 'tone' => 'tone-accent'],
                 default => ['label' => 'Alert Insiden', 'tone' => 'tone-danger'],

@@ -118,7 +118,7 @@ class VpsMonitorService
                 );
 
                 $vps->update([
-                    'status' => 'warning',
+                    'status' => 'offline',
                     'consecutive_failures' => (int) $vps->consecutive_failures + 1,
                     'last_checked_at' => now(),
                 ]);
@@ -150,7 +150,7 @@ class VpsMonitorService
                 );
 
                 $vps->update([
-                    'status' => 'warning',
+                    'status' => 'offline',
                     'consecutive_failures' => (int) $vps->consecutive_failures + 1,
                     'last_checked_at' => now(),
                 ]);
@@ -237,7 +237,7 @@ class VpsMonitorService
             );
 
             $vps->update([
-                'status' => 'warning',
+                'status' => 'offline',
                 'consecutive_failures' => (int) $vps->consecutive_failures + 1,
                 'last_checked_at' => now(),
             ]);
@@ -251,7 +251,7 @@ class VpsMonitorService
     /**
      * Determine VPS health status (`aman` | `warning` | `penuh`) against threshold.
      */
-    public function evaluateStatus(float $cpu, float $ram, float $disk, int $threshold): string
+    public static function evaluateResourceStatus(float $cpu, float $ram, float $disk, int $threshold): string
     {
         $maxUsage = max($cpu, $ram, $disk);
         $limit = max(1, $threshold);
@@ -266,6 +266,14 @@ class VpsMonitorService
         }
 
         return 'aman';
+    }
+
+    /**
+     * Determine VPS health status (`aman` | `warning` | `penuh`) against threshold.
+     */
+    public function evaluateStatus(float $cpu, float $ram, float $disk, int $threshold): string
+    {
+        return self::evaluateResourceStatus($cpu, $ram, $disk, $threshold);
     }
 
     protected function clampPercentage(mixed $value): float

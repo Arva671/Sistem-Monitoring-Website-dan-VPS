@@ -230,6 +230,7 @@ class MonitorFormat
             'aman' => ['label' => 'Aman', 'tone' => 'tone-ok', 'cardClass' => ''],
             'warning' => ['label' => 'Warning', 'tone' => 'tone-warn', 'cardClass' => 'server-warning'],
             'penuh' => ['label' => 'Penuh', 'tone' => 'tone-danger', 'cardClass' => 'server-critical'],
+            'offline' => ['label' => 'Agent Offline', 'tone' => 'tone-neutral', 'cardClass' => ''],
             default => ['label' => 'Menunggu Cek', 'tone' => 'tone-neutral', 'cardClass' => ''],
         };
     }

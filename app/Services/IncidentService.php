@@ -73,9 +73,8 @@ class IncidentService
                 AnalyzeErrorLogJob::dispatch($existing->id, true);
             }
 
-            if (! $this->isTargetInMaintenance($targetType, $targetId)) {
-                $this->fonnteService->sendIncidentAlert($existing, $extraUsageSummary, respectCooldown: true);
-            }
+            // Notifikasi WhatsApp tidak dikirim langsung per error;
+            // seluruh insiden direkap otomatis setiap 3 jam melalui `monitor:whatsapp-recap`.
 
             return $existing->fresh();
         }
@@ -99,9 +98,9 @@ class IncidentService
         ]);
 
         AnalyzeErrorLogJob::dispatch($log->id);
-        if (! $this->isTargetInMaintenance($targetType, $targetId)) {
-            $this->fonnteService->sendIncidentAlert($log, $extraUsageSummary, respectCooldown: false);
-        }
+
+        // Notifikasi WhatsApp tidak dikirim langsung per error;
+        // seluruh insiden direkap otomatis setiap 3 jam melalui `monitor:whatsapp-recap`.
 
         return $log->fresh();
     }
@@ -159,9 +158,8 @@ class IncidentService
                 'updated_at' => $resolvedAt,
             ]);
 
-        if ($sendRecoveryAlert && $hadWaAlert) {
-            $this->fonnteService->sendRecoveryAlert($targetType, $targetId, $targetName, $recoverySummary);
-        }
+        // Notifikasi pemulihan individual tidak dikirim agar tidak spam;
+        // status insiden (aktif / pulih) terangkum dalam rekap WhatsApp setiap 3 jam.
 
         return $openLogs->count();
     }

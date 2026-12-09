@@ -30,10 +30,10 @@ class VpsController extends Controller
 
         $meta = [
             'total' => $serverModels->count(),
-            'aman' => $serverModels->where('status', 'aman')->count(),
-            'warning' => $serverModels->whereIn('status', ['warning', 'penuh'])->count(),
-            'penuh' => $serverModels->where('status', 'penuh')->count(),
-            'pending' => $serverModels->where('status', 'pending')->count(),
+            'aman' => $serverModels->filter(fn (VpsServer $s): bool => $s->resolvedStatus() === 'aman')->count(),
+            'warning' => $serverModels->filter(fn (VpsServer $s): bool => in_array($s->resolvedStatus(), ['warning', 'penuh'], true))->count(),
+            'penuh' => $serverModels->filter(fn (VpsServer $s): bool => $s->resolvedStatus() === 'penuh')->count(),
+            'pending' => $serverModels->filter(fn (VpsServer $s): bool => in_array($s->resolvedStatus(), ['pending', 'offline'], true))->count(),
         ];
 
         $vpsIds = $serverModels->pluck('id')->all();
@@ -85,7 +85,7 @@ class VpsController extends Controller
             $vpsTelemetry[(string) $serverModel->id] = [
                 'server' => array_merge($serverData, [
                     'formatted_last_checked' => MonitorFormat::drawerTimestamp($serverModel->last_checked_at),
-                    'status_meta' => MonitorFormat::vpsStatusMeta($serverModel->status),
+                    'status_meta' => MonitorFormat::vpsStatusMeta($serverModel->resolvedStatus()),
                 ]),
                 'series' => $recentSeries,
                 'recent_incidents' => $recentIncidents,

@@ -40,3 +40,4 @@ Route::get('/notifications', [NotificationHistoryController::class, 'index'])->n
 Route::get('/whatsapp', [WhatsappSettingController::class, 'index'])->name('whatsapp.index');
 Route::put('/whatsapp', [WhatsappSettingController::class, 'update'])->name('whatsapp.update');
 Route::post('/whatsapp/test', [WhatsappSettingController::class, 'test'])->name('whatsapp.test');
+Route::post('/whatsapp/recap', [WhatsappSettingController::class, 'sendRecap'])->name('whatsapp.recap');

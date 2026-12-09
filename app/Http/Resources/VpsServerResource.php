@@ -32,7 +32,7 @@ class VpsServerResource extends JsonResource
             'ram_usage' => round((float) $this->ram_usage, 1),
             'disk_usage' => round((float) $this->disk_usage, 1),
             'uptime' => $this->uptime,
-            'status' => $this->status,
+            'status' => $this->resource->resolvedStatus(),
             'consecutive_failures' => (int) ($this->consecutive_failures ?? 0),
             'last_checked_at' => $this->last_checked_at?->toIso8601String(),
             'created_at' => $this->created_at?->toIso8601String(),
