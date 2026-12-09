@@ -35,7 +35,7 @@
             <div class="header-actions">
                 <x-auto-refresh-toggle />
 
-                @if(auth()->user()?->isAdmin())
+                @if(!auth()->check() || auth()->user()->isAdmin())
                     <button type="button" class="button button-primary" @click="openCreate()">
                         <svg aria-hidden="true" class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
                             <path d="M12 5v14M5 12h14"></path>
@@ -223,7 +223,7 @@
                                         <span x-text="selectedVpsId === '{{ $server['id'] }}' ? 'Detail Dibuka' : 'Detail Pemakaian'">Detail Pemakaian</span>
                                     </button>
 
-                                    @if(auth()->user()?->isAdmin())
+                                    @if(!auth()->check() || auth()->user()->isAdmin())
                                         <span class="server-card-actions">
                                             <form
                                                 method="POST"

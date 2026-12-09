@@ -19,6 +19,7 @@ Route::post('/websites/check-all', [WebsiteController::class, 'checkAll'])->name
 Route::put('/websites/{website}', [WebsiteController::class, 'update'])->whereNumber('website')->name('websites.update');
 Route::delete('/websites/{website}', [WebsiteController::class, 'destroy'])->whereNumber('website')->name('websites.destroy');
 Route::post('/websites/{website}/check', [WebsiteController::class, 'check'])->whereNumber('website')->name('websites.check');
+Route::patch('/websites/{website}/maintenance', [WebsiteController::class, 'toggleMaintenance'])->whereNumber('website')->name('websites.maintenance');
 
 // Server VPS
 Route::get('/vps', [VpsController::class, 'index'])->name('vps.index');
@@ -26,6 +27,7 @@ Route::post('/vps', [VpsController::class, 'store'])->name('vps.store');
 Route::put('/vps/{vpsServer}', [VpsController::class, 'update'])->whereNumber('vpsServer')->name('vps.update');
 Route::delete('/vps/{vpsServer}', [VpsController::class, 'destroy'])->whereNumber('vpsServer')->name('vps.destroy');
 Route::post('/vps/{vpsServer}/check', [VpsController::class, 'check'])->whereNumber('vpsServer')->name('vps.check');
+Route::patch('/vps/{vpsServer}/maintenance', [VpsController::class, 'toggleMaintenance'])->whereNumber('vpsServer')->name('vps.maintenance');
 
 // Log Error & Debug
 Route::get('/logs/export', [ErrorLogController::class, 'export'])->name('logs.export');

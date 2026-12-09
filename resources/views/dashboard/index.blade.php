@@ -21,7 +21,7 @@
 
             <x-auto-refresh-toggle />
 
-            @if(auth()->user()?->isAdmin())
+            @if(!auth()->check() || auth()->user()->isAdmin())
                 <form method="POST" action="{{ route('websites.check-all') }}" @submit="checkingAll = true">
                     @csrf
                     <input type="hidden" name="include_vps" value="1" />

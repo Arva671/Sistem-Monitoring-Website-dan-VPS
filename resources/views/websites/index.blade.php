@@ -47,7 +47,7 @@
             <div class="header-actions" x-data="{ checkingAll: false }">
                 <x-auto-refresh-toggle />
 
-                @if(auth()->user()?->isAdmin())
+                @if(!auth()->check() || auth()->user()->isAdmin())
                     @if($meta['total'] > 0)
                         <form method="POST" action="{{ route('websites.check-all') }}" @submit="checkingAll = true">
                             @csrf
@@ -257,7 +257,7 @@
                                 <td class="mono">{{ MonitorFormat::responseTime($website['response_time_ms']) }}</td>
                                 <td>
                                     <div class="table-actions" x-data="{ checkingRow: false }">
-                                        @if(auth()->user()?->isAdmin())
+                                        @if(!auth()->check() || auth()->user()->isAdmin())
                                             <form
                                                 method="POST"
                                                 action="{{ route('websites.check', $website['id']) }}"
@@ -310,7 +310,7 @@
                                             </svg>
                                         </button>
 
-                                        @if(auth()->user()?->isAdmin())
+                                        @if(!auth()->check() || auth()->user()->isAdmin())
                                             <button
                                                 type="button"
                                                 class="icon-button"

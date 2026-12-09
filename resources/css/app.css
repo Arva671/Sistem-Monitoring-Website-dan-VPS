@@ -2488,6 +2488,7 @@
     padding: 11px 14px;
     border-bottom: 1px solid var(--line-soft);
     background: #fafcfc;
+    flex-shrink: 0;
   }
 
   .notif-popover-title {
@@ -2503,8 +2504,12 @@
   }
 
   .notif-popover-list {
+    flex: 1 1 auto;
+    min-height: 0;
     overflow-y: auto;
-    display: grid;
+    overscroll-behavior: contain;
+    display: flex;
+    flex-direction: column;
   }
 
   .notif-history-item {
@@ -2579,6 +2584,7 @@
     border-top: 1px solid var(--line-soft);
     background: #fafcfc;
     text-align: center;
+    flex-shrink: 0;
   }
 
   .notif-popover-footer a {
