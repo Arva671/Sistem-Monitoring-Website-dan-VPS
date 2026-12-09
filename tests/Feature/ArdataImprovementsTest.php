@@ -3,7 +3,6 @@
 namespace Tests\Feature;
 
 use App\Jobs\RunMonitoringCheckJob;
-use App\Models\User;
 use App\Models\VpsServer;
 use App\Models\Website;
 use Database\Seeders\DatabaseSeeder;
@@ -21,15 +20,14 @@ class ArdataImprovementsTest extends TestCase
         $this->get('/vps')->assertOk();
         $this->get('/websites')->assertOk();
         $this->get('/seo-indexing')->assertOk();
+        $this->get('/users')->assertNotFound();
     }
 
     public function test_seeder_registers_vps_dummy_1_and_2_with_formatted_gb_labels(): void
     {
         $this->seed(DatabaseSeeder::class);
 
-        $admin = User::query()->where('email', 'admin@ardatamedia.com')->firstOrFail();
-
-        $response = $this->actingAs($admin)->get('/vps');
+        $response = $this->get('/vps');
         $response->assertOk();
         $response->assertSee('VPS Dummy 1');
         $response->assertSee('VPS Dummy 2');
@@ -39,11 +37,10 @@ class ArdataImprovementsTest extends TestCase
         $response->assertSee('Auto-Refresh (30d)');
     }
 
-    public function test_admin_can_toggle_maintenance_and_dispatch_bulk_check_jobs(): void
+    public function test_maintenance_toggle_and_bulk_check_jobs_work(): void
     {
         Queue::fake();
 
-        $admin = User::factory()->create(['role' => 'admin']);
         $vps = VpsServer::query()->create([
             'name' => 'VPS Test',
             'ip_address' => '127.0.0.1',
@@ -62,19 +59,13 @@ class ArdataImprovementsTest extends TestCase
             'is_maintenance' => false,
         ]);
 
-        $this->actingAs($admin)
-            ->patch(route('vps.maintenance', $vps))
-            ->assertRedirect();
+        $this->patch(route('vps.maintenance', $vps))->assertRedirect();
         $this->assertTrue($vps->fresh()->is_maintenance);
 
-        $this->actingAs($admin)
-            ->patch(route('websites.maintenance', $website))
-            ->assertRedirect();
+        $this->patch(route('websites.maintenance', $website))->assertRedirect();
         $this->assertTrue($website->fresh()->is_maintenance);
 
-        $this->actingAs($admin)
-            ->post(route('websites.check-all'), ['include_vps' => 1])
-            ->assertRedirect();
+        $this->post(route('websites.check-all'), ['include_vps' => 1])->assertRedirect();
 
         Queue::assertPushed(RunMonitoringCheckJob::class, 2);
     }

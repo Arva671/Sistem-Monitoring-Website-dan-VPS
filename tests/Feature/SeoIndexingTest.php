@@ -3,7 +3,6 @@
 namespace Tests\Feature;
 
 use App\Models\ErrorLog;
-use App\Models\User;
 use App\Models\Website;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
@@ -16,9 +15,8 @@ class SeoIndexingTest extends TestCase
 
     public function test_seo_indexing_page_renders_for_authenticated_user(): void
     {
-        $admin = User::factory()->create(['role' => 'admin']);
-
-        $this->actingAs($admin)
+        
+        $this
             ->get('/seo-indexing')
             ->assertOk()
             ->assertSee('Live Indexing &amp; Technical SEO', false);
@@ -42,8 +40,7 @@ class SeoIndexingTest extends TestCase
             ], 200),
         ]);
 
-        $admin = User::factory()->create(['role' => 'admin']);
-        $website = Website::query()->create([
+                $website = Website::query()->create([
             'name' => 'Ardata SEO Target',
             'url' => 'https://ardata.example.com',
             'check_category' => 'live_and_indexing',
@@ -52,7 +49,7 @@ class SeoIndexingTest extends TestCase
             'google_index_status' => 'indexed',
         ]);
 
-        $this->actingAs($admin)
+        $this
             ->post(route('seo.check', $website))
             ->assertRedirect();
 
@@ -82,9 +79,8 @@ class SeoIndexingTest extends TestCase
             ], 200),
         ]);
 
-        $admin = User::factory()->create(['role' => 'admin']);
-
-        $this->actingAs($admin)
+        
+        $this
             ->postJson(route('seo.test-serp'), ['url' => 'https://ardata.example.com/layanan'])
             ->assertOk()
             ->assertJsonPath('ok', true)

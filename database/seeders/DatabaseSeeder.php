@@ -2,33 +2,13 @@
 
 namespace Database\Seeders;
 
-use App\Models\User;
 use App\Models\VpsServer;
 use Illuminate\Database\Seeder;
-use Illuminate\Support\Facades\Hash;
 
 class DatabaseSeeder extends Seeder
 {
     public function run(): void
     {
-        User::query()->updateOrCreate(
-            ['email' => 'admin@ardatamedia.com'],
-            [
-                'name' => 'Admin IT Ardata',
-                'password' => Hash::make('password'),
-                'role' => 'admin',
-            ]
-        );
-
-        User::query()->updateOrCreate(
-            ['email' => 'viewer@ardatamedia.com'],
-            [
-                'name' => 'Tim Viewer Ardata',
-                'password' => Hash::make('password'),
-                'role' => 'viewer',
-            ]
-        );
-
         VpsServer::query()->updateOrCreate(
             ['name' => 'VPS Dummy 1'],
             [

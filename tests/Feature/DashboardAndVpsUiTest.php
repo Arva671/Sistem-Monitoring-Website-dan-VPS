@@ -4,7 +4,6 @@ namespace Tests\Feature;
 
 use App\Models\ErrorLog;
 use App\Models\MonitoringLog;
-use App\Models\User;
 use App\Models\VpsServer;
 use App\Models\Website;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -17,8 +16,6 @@ class DashboardAndVpsUiTest extends TestCase
 
     public function test_dashboard_analytics_websites_autodetect_and_vps_curve_views_render(): void
     {
-        $this->actingAs(User::factory()->create());
-
         $problemSite = Website::query()->create([
             'name' => 'Portal Klien Utama',
             'url' => 'https://klien.ardatamedia.co.id',
@@ -115,7 +112,6 @@ class DashboardAndVpsUiTest extends TestCase
 
     public function test_vps_store_auto_detects_json_and_prometheus_metrics_and_handles_offline_endpoint(): void
     {
-        $this->actingAs(User::factory()->create());
 
         Http::fake([
             'http://127.0.0.1:9001/penuh' => Http::response([

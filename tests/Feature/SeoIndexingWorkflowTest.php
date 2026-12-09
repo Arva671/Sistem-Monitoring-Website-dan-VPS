@@ -6,7 +6,6 @@ use App\Models\AlertHistory;
 use App\Models\SeoIndexCheck;
 use App\Models\SeoProperty;
 use App\Models\SeoUrl;
-use App\Models\User;
 use App\Models\WhatsappSetting;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Factory;
@@ -24,8 +23,7 @@ class SeoIndexingWorkflowTest extends TestCase
     {
         Cache::flush();
 
-        $admin = User::factory()->create(['role' => 'admin']);
-
+        
         WhatsappSetting::query()->create([
             'fonnte_token' => 'test-fonnte-token',
             'target_recipient' => '6281234567890',
@@ -63,7 +61,7 @@ class SeoIndexingWorkflowTest extends TestCase
         $saFile = UploadedFile::fake()->createWithContent('gsc-sa.json', $saJson);
 
         // 1. Create SEO Property with uploaded Service Account JSON (stored encrypted)
-        $this->actingAs($admin)
+        $this
             ->post(route('seo.properties.store'), [
                 'name' => 'Ardata Main',
                 'base_url' => 'https://ardata.example.com',
@@ -93,7 +91,7 @@ class SeoIndexingWorkflowTest extends TestCase
             ),
         ]);
 
-        $this->actingAs($admin)
+        $this
             ->post(route('seo.properties.sync-sitemap', $property))
             ->assertRedirect();
 
@@ -110,7 +108,7 @@ class SeoIndexingWorkflowTest extends TestCase
             "url\nhttps://ardata.example.com/layanan-web\nhttps://ardata.example.com/blokir-noindex\n"
         );
 
-        $this->actingAs($admin)
+        $this
             ->post(route('seo.urls.store'), [
                 'seo_property_id' => $property->id,
                 'urls_file' => $csvFile,
@@ -168,10 +166,10 @@ class SeoIndexingWorkflowTest extends TestCase
             'https://api.fonnte.com/send' => Http::response(['status' => true, 'detail' => 'sent'], 200),
         ]);
 
-        $this->actingAs($admin)->post(route('seo.urls.check', $serviceUrl))->assertRedirect();
+        $this->post(route('seo.urls.check', $serviceUrl))->assertRedirect();
         $this->assertSame('indexed', $serviceUrl->fresh()->index_status);
 
-        $this->actingAs($admin)->post(route('seo.urls.check', $noindexUrl))->assertRedirect();
+        $this->post(route('seo.urls.check', $noindexUrl))->assertRedirect();
         $this->assertSame('blocked_technical', $noindexUrl->fresh()->index_status);
 
         // 5. Second check on /layanan-web via Artisan command: drops to deindexed + triggers Fonnte WA alert
@@ -189,12 +187,12 @@ class SeoIndexingWorkflowTest extends TestCase
         $this->assertGreaterThanOrEqual(2, SeoIndexCheck::query()->count());
 
         // 6. Search UI filter & CSV export
-        $this->actingAs($admin)
+        $this
             ->get(route('seo.index', ['search' => 'LAYANAN-WEB']))
             ->assertOk()
             ->assertSee('ardata.example.com/layanan-web');
 
-        $exportResponse = $this->actingAs($admin)->get(route('seo.export', ['status' => 'deindexed']));
+        $exportResponse = $this->get(route('seo.export', ['status' => 'deindexed']));
         $exportResponse->assertOk();
         $this->assertStringContainsString('https://ardata.example.com/layanan-web', $exportResponse->streamedContent());
     }

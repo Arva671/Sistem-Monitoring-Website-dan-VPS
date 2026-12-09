@@ -1,12 +1,10 @@
 <?php
 
-use App\Http\Controllers\AuthController;
 use App\Http\Controllers\CronController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\ErrorLogController;
 use App\Http\Controllers\NotificationHistoryController;
 use App\Http\Controllers\SeoIndexingController;
-use App\Http\Controllers\UserManagementController;
 use App\Http\Controllers\VpsController;
 use App\Http\Controllers\WebsiteController;
 use App\Http\Controllers\WhatsappSettingController;
@@ -67,17 +65,6 @@ Route::get('/whatsapp', [WhatsappSettingController::class, 'index'])->name('what
 Route::put('/whatsapp', [WhatsappSettingController::class, 'update'])->name('whatsapp.update');
 Route::post('/whatsapp/test', [WhatsappSettingController::class, 'test'])->name('whatsapp.test');
 Route::post('/whatsapp/recap', [WhatsappSettingController::class, 'sendRecap'])->name('whatsapp.recap');
-
-// Autentikasi & Manajemen Akun
-Route::get('/login', [AuthController::class, 'showLogin'])->name('login');
-Route::post('/login', [AuthController::class, 'login'])->name('login.attempt');
-Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
-
-Route::get('/users', [UserManagementController::class, 'index'])->name('users.index');
-Route::post('/users', [UserManagementController::class, 'store'])->name('users.store');
-Route::patch('/users/{user}/role', [UserManagementController::class, 'updateRole'])->whereNumber('user')->name('users.role');
-Route::patch('/users/{user}/password', [UserManagementController::class, 'updatePassword'])->whereNumber('user')->name('users.password');
-Route::delete('/users/{user}', [UserManagementController::class, 'destroy'])->whereNumber('user')->name('users.destroy');
 
 // Cron Production (Terproteksi CRON_SECRET)
 Route::get('/cron/monitor', [CronController::class, 'monitor'])->name('cron.monitor');
