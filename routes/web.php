@@ -76,3 +76,42 @@ Route::get('/cron/monitor', [CronController::class, 'monitor'])->name('cron.moni
 Route::get('/cron/seo', [CronController::class, 'seo'])->name('cron.seo');
 Route::get('/cron/recap', [CronController::class, 'recap'])->name('cron.recap');
 Route::get('/cron/prune', [CronController::class, 'prune'])->name('cron.prune');
+
+// Built-in Dummy VPS Agent endpoints (bisa diakses langsung dari Vercel & Lokal tanpa terminal php -S)
+Route::get('/api/dummy-vps/{scenario}', function (string $scenario) {
+    $presets = [
+        'penuh' => [
+            'cpu_usage' => 78.4,
+            'ram_usage' => 84.2,
+            'ram_total_gb' => 8,
+            'ram_used_gb' => 6.74,
+            'ram_free_gb' => 1.26,
+            'disk_usage' => 96.0,
+            'disk_total_gb' => 50,
+            'disk_used_gb' => 48,
+            'disk_free_gb' => 2,
+            'uptime' => '14 hari 6 jam',
+        ],
+        'aman' => [
+            'cpu_usage' => 24.5,
+            'ram_usage' => 35.0,
+            'ram_total_gb' => 16,
+            'ram_used_gb' => 5.6,
+            'ram_free_gb' => 10.4,
+            'disk_usage' => 28.0,
+            'disk_total_gb' => 100,
+            'disk_used_gb' => 28,
+            'disk_free_gb' => 72,
+            'uptime' => '32 hari 14 jam',
+        ],
+    ];
+
+    $key = array_key_exists($scenario, $presets) ? $scenario : 'aman';
+
+    return response()->json([
+        'ok' => true,
+        'scenario' => $key,
+        'data' => $presets[$key],
+        'timestamp' => now()->toIso8601String(),
+    ]);
+})->name('dummy-vps.metrics');
