@@ -787,6 +787,8 @@ class WebsiteMonitorService
     protected function performIndexingCheck(Website $website, string $targetDisplay): array
     {
         $issues = [];
+        $robotsAllowed = true;
+        $metaRobots = null;
         $startNs = hrtime(true);
 
         try {
@@ -800,8 +802,11 @@ class WebsiteMonitorService
                 ->get($website->url);
 
             $xRobots = strtolower((string) $response->header('X-Robots-Tag'));
-            if ($xRobots !== '' && (str_contains($xRobots, 'noindex') || preg_match('/\bnone\b/', $xRobots) === 1)) {
-                $issues[] = 'Header HTTP X-Robots-Tag mengandung noindex/none ('.$response->header('X-Robots-Tag').')';
+            if ($xRobots !== '') {
+                $metaRobots = 'X-Robots-Tag: '.trim((string) $response->header('X-Robots-Tag'));
+                if (str_contains($xRobots, 'noindex') || preg_match('/\bnone\b/', $xRobots) === 1) {
+                    $issues[] = 'Header HTTP X-Robots-Tag mengandung noindex/none ('.$response->header('X-Robots-Tag').')';
+                }
             }
 
             $html = (string) $response->body();
@@ -809,6 +814,7 @@ class WebsiteMonitorService
                 foreach ($metaMatches[0] as $metaTag) {
                     if (preg_match('/name\s*=\s*["\']?(robots|googlebot)["\']?/i', $metaTag) === 1
                         && preg_match('/content\s*=\s*["\']([^"\']+)["\']/i', $metaTag, $contentMatch) === 1) {
+                        $metaRobots = $metaRobots ? $metaRobots.' | '.trim($contentMatch[1]) : trim($contentMatch[1]);
                         $contentVal = strtolower($contentMatch[1]);
                         if (str_contains($contentVal, 'noindex') || preg_match('/\bnone\b/', $contentVal) === 1) {
                             $issues[] = 'Tag <meta name="robots"> mengandung noindex/none ('.$contentMatch[1].')';
@@ -844,6 +850,7 @@ class WebsiteMonitorService
                                 continue;
                             }
                             if ($inGlobalAgent && preg_match('/^disallow\s*:\s*\/\s*$/i', $clean) === 1) {
+                                $robotsAllowed = false;
                                 $issues[] = 'File robots.txt memblokir seluruh indexing (Disallow: /)';
                                 break;
                             }
@@ -858,6 +865,13 @@ class WebsiteMonitorService
         }
 
         $elapsedMs = (int) round((hrtime(true) - $startNs) / 1_000_000);
+
+        $website->update([
+            'robots_txt_allowed' => $robotsAllowed,
+            'meta_robots' => $metaRobots ?? 'index, follow',
+            'seo_issues' => $issues,
+            'seo_checked_at' => now(),
+        ]);
 
         if ($issues !== []) {
             if (! $website->is_maintenance) {

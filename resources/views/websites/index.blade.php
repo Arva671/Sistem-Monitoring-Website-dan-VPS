@@ -222,9 +222,21 @@
                                                 Indexable
                                             </span>
                                         @elseif($website['login_status'] === 'failed')
+                                            @php
+                                                $metaStr = strtolower((string) ($website['meta_robots'] ?? ''));
+                                                $hasMetaNoindex = str_contains($metaStr, 'noindex') || preg_match('/\bnone\b/', $metaStr) === 1;
+                                                $robotsBlocked = ($website['robots_txt_allowed'] ?? true) === false;
+                                                $indexFailLabel = match (true) {
+                                                    $hasMetaNoindex && $robotsBlocked => 'Noindex & Disallow: /',
+                                                    $robotsBlocked => 'Robots Disallow: /',
+                                                    $hasMetaNoindex => 'Meta Noindex',
+                                                    ($website['google_index_status'] ?? null) === 'deindexed' => 'De-Index Google',
+                                                    default => 'Indexing Diblokir',
+                                                };
+                                            @endphp
                                             <span class="badge tone-danger">
                                                 <span class="status-dot"></span>
-                                                Noindex / Diblokir
+                                                {{ $indexFailLabel }}
                                             </span>
                                         @else
                                             <span class="badge tone-neutral">
