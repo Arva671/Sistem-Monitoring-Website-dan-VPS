@@ -497,8 +497,30 @@
                 </table>
                 </div>
 
-                <div class="table-footer">
-                    <span>Menampilkan {{ count($websites) }} target</span>
+                <div class="table-footer" style="display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
+                    <span>
+                        Menampilkan {{ $paginator->firstItem() ?? 0 }}–{{ $paginator->lastItem() ?? 0 }} dari {{ $paginator->total() }} target
+                    </span>
+
+                    @if($paginator->hasPages())
+                        <div style="display: flex; align-items: center; gap: 6px;">
+                            @if($paginator->onFirstPage())
+                                <span class="button button-outline" style="opacity: 0.45; pointer-events: none; padding: 5px 10px; font-size: 12px;">&larr; Sebelumnya</span>
+                            @else
+                                <a href="{{ $paginator->previousPageUrl() }}" class="button button-outline" style="padding: 5px 10px; font-size: 12px;">&larr; Sebelumnya</a>
+                            @endif
+
+                            <span class="mono" style="font-size: 12px; color: var(--muted); padding: 0 6px;">
+                                Hal {{ $paginator->currentPage() }} / {{ $paginator->lastPage() }}
+                            </span>
+
+                            @if($paginator->hasMorePages())
+                                <a href="{{ $paginator->nextPageUrl() }}" class="button button-outline" style="padding: 5px 10px; font-size: 12px;">Berikutnya &rarr;</a>
+                            @else
+                                <span class="button button-outline" style="opacity: 0.45; pointer-events: none; padding: 5px 10px; font-size: 12px;">Berikutnya &rarr;</span>
+                            @endif
+                        </div>
+                    @endif
                 </div>
             </div>
         </div>
