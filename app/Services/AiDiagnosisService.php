@@ -16,6 +16,8 @@ class AiDiagnosisService
 
     private const DEFAULT_MODEL = 'deepseek-chat';
 
+    protected ?string $lastStructuredError = null;
+
     public function isConfigured(): bool
     {
         return (bool) config('services.ai.enabled', true)
@@ -535,7 +537,7 @@ class AiDiagnosisService
             $snippet,
         ]);
 
-        $decoded = $this->requestJsonFromDeepSeek($prompt, timeout: 10, maxTokens: 220);
+        $decoded = $this->requestJsonFromDeepSeek($prompt, timeout: 12, maxTokens: 380);
         if (! is_array($decoded)) {
             return null;
         }
@@ -681,12 +683,12 @@ class AiDiagnosisService
             ];
         }
 
-        $incidentLines = $activeLogs->map(function (ErrorLog $log): string {
+        $incidentLines = $activeLogs->take(8)->map(function (ErrorLog $log): string {
             $timeWib = ($log->last_occurred_at ?? $log->occurred_at)?->copy()->timezone('Asia/Jakarta')->format('d/m H:i');
-            $snippet = mb_substr(preg_replace('/\s+/', ' ', trim((string) ($log->technical_log ?? ''))) ?? '', 0, 140);
+            $snippet = mb_substr(preg_replace('/\s+/', ' ', trim((string) ($log->technical_log ?? ''))) ?? '', 0, 90);
 
             return sprintf(
-                '- [%s] %s | Kategori: %s | HTTP: %s | Waktu: %s WIB | Frekuensi: %dx | Log: %s',
+                '- [%s] %s | %s | HTTP %s | %s WIB (%dx) | %s',
                 strtoupper((string) $log->target_type),
                 $log->target_name,
                 $log->category,
@@ -724,8 +726,10 @@ class AiDiagnosisService
             '{"has_correlation":true,"title":"Judul singkat pola korelasi (maks 8 kata)","root_cause":"Penjelasan 2-3 kalimat Bahasa Indonesia tentang akar masalah bersama dan hubungan antar target","priority_steps":["Langkah prioritas 1","Langkah prioritas 2","Langkah prioritas 3"]}',
         ]));
 
-        $decoded = $this->requestJsonFromDeepSeek($prompt, timeout: 20, maxTokens: 650);
+        $decoded = $this->requestJsonFromDeepSeek($prompt, timeout: 20, maxTokens: 700);
         if (! is_array($decoded)) {
+            $detail = $this->lastStructuredError ? ': '.$this->lastStructuredError : ' saat ini.';
+
             return [
                 'success' => false,
                 'has_correlation' => false,
@@ -736,7 +740,7 @@ class AiDiagnosisService
                 'priority_steps' => [],
                 'affected_targets' => $activeLogs->pluck('target_name')->filter()->unique()->values()->all(),
                 'analyzed_at' => null,
-                'message' => 'Gagal mendapatkan analisa korelasi dari AI saat ini.',
+                'message' => 'Gagal mendapatkan analisa korelasi dari AI'.$detail,
             ];
         }
 
@@ -866,8 +870,11 @@ class AiDiagnosisService
      */
     protected function requestJsonFromDeepSeek(string $prompt, int $timeout = 8, int $maxTokens = 180): ?array
     {
+        $this->lastStructuredError = null;
         $apiKey = trim((string) config('services.ai.api_key', ''));
         if ($apiKey === '') {
+            $this->lastStructuredError = 'AI_API_KEY belum dikonfigurasi.';
+
             return null;
         }
 
@@ -883,6 +890,8 @@ class AiDiagnosisService
             );
 
             if (! is_string($raw) || trim($raw) === '') {
+                $this->lastStructuredError = 'AI mengembalikan respons kosong.';
+
                 return null;
             }
 
@@ -894,9 +903,15 @@ class AiDiagnosisService
             }
 
             $decoded = json_decode($cleaned, true);
+            if (! is_array($decoded)) {
+                $this->lastStructuredError = 'Format JSON respons AI tidak valid/terpotong.';
 
-            return is_array($decoded) ? $decoded : null;
+                return null;
+            }
+
+            return $decoded;
         } catch (Throwable $e) {
+            $this->lastStructuredError = $e->getMessage();
             Log::debug('AI DeepSeek structured check failed: '.$e->getMessage());
 
             return null;

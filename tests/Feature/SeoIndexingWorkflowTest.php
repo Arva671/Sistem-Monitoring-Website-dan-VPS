@@ -23,7 +23,6 @@ class SeoIndexingWorkflowTest extends TestCase
     {
         Cache::flush();
 
-        
         WhatsappSetting::query()->create([
             'fonnte_token' => 'test-fonnte-token',
             'target_recipient' => '6281234567890',

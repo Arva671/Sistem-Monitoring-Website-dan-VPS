@@ -3,11 +3,9 @@
 namespace Tests\Feature;
 
 use App\Models\ErrorLog;
-use App\Models\User;
 use App\Models\Website;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Config;
-use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
@@ -61,7 +59,7 @@ class ProductionReadinessAndAuthTest extends TestCase
 
         $this->get(route('dashboard'))
             ->assertOk()
-            ->assertSee('Ringkasan SEO &amp; Live Indexing', false)
+            ->assertSee('Website Diaudit')
             ->assertSee('2 / 2')
             ->assertSee('De-Index Google');
 
