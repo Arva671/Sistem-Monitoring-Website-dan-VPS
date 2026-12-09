@@ -281,6 +281,7 @@ class FonnteService
             $categoryLabel = match ($log->category) {
                 'redirect_detected' => 'Redirect Asing',
                 'login_failed' => 'Login Gagal',
+                'indexing_blocked' => 'Indexing Diblokir',
                 'vps_resource_full' => 'VPS Resource',
                 default => 'Website Down',
             };

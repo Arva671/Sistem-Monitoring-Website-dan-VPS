@@ -107,6 +107,7 @@
                         <option value="" @selected($filters['category'] === '')>Semua Kategori</option>
                         <option value="live_only" @selected($filters['category'] === 'live_only')>Live Saja</option>
                         <option value="live_and_system" @selected($filters['category'] === 'live_and_system')>Live + Fungsi Sistem</option>
+                        <option value="live_and_indexing" @selected($filters['category'] === 'live_and_indexing')>Live + Indexing</option>
                     </select>
                     <svg aria-hidden="true" class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
                         <path d="m6.5 9 5.5 5.5L17.5 9"></path>
@@ -184,6 +185,8 @@
                                 <td>
                                     @if($website['check_category'] === 'live_and_system')
                                         <span class="badge tone-accent">Live + Fungsi Sistem</span>
+                                    @elseif($website['check_category'] === 'live_and_indexing')
+                                        <span class="badge tone-ok">Live + Indexing</span>
                                     @else
                                         <span class="badge tone-neutral">Live Saja</span>
                                     @endif
@@ -212,7 +215,24 @@
                                     @endif
                                 </td>
                                 <td>
-                                    @if($website['check_category'] !== 'live_and_system' || $website['login_status'] === 'na')
+                                    @if($website['check_category'] === 'live_and_indexing')
+                                        @if($website['login_status'] === 'success')
+                                            <span class="badge tone-ok">
+                                                <span class="status-dot"></span>
+                                                Indexable
+                                            </span>
+                                        @elseif($website['login_status'] === 'failed')
+                                            <span class="badge tone-danger">
+                                                <span class="status-dot"></span>
+                                                Noindex / Diblokir
+                                            </span>
+                                        @else
+                                            <span class="badge tone-neutral">
+                                                <span class="status-dot"></span>
+                                                Menunggu
+                                            </span>
+                                        @endif
+                                    @elseif($website['check_category'] !== 'live_and_system' || $website['login_status'] === 'na')
                                         <span class="badge tone-neutral">
                                             <span class="status-dot"></span>
                                             N/A
@@ -501,6 +521,27 @@
                                         <small>
                                             Cek live, anti-redirect, serta simulasi login/register ke backend
                                             dan database.
+                                        </small>
+                                    </span>
+                                </label>
+
+                                <label class="radio-card" :class="checkCategory === 'live_and_indexing' ? 'is-checked' : ''">
+                                    <input
+                                        type="radio"
+                                        name="check_category"
+                                        value="live_and_indexing"
+                                        x-model="checkCategory"
+                                    />
+                                    <span class="radio-mark" aria-hidden="true">
+                                        <svg x-show="checkCategory === 'live_and_indexing'" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+                                            <path d="m5 12 4.5 4.5L19 7"></path>
+                                        </svg>
+                                    </span>
+                                    <span>
+                                        <strong>Live + Indexing</strong>
+                                        <small>
+                                            Cek live, anti-redirect, serta memastikan website dapat diindeks
+                                            mesin pencari (meta robots, X-Robots-Tag, &amp; robots.txt).
                                         </small>
                                     </span>
                                 </label>

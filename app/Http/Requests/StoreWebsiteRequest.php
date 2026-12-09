@@ -40,7 +40,7 @@ class StoreWebsiteRequest extends FormRequest
             'name' => ['required', 'string', 'max:120'],
             'url' => ['required', 'url', 'max:255'],
             'tech_stack' => ['nullable', 'string', 'max:80'],
-            'check_category' => ['required', 'string', Rule::in(['live_only', 'live_and_system'])],
+            'check_category' => ['required', 'string', Rule::in(['live_only', 'live_and_system', 'live_and_indexing'])],
             'login_endpoint_url' => [
                 'nullable',
                 'required_if:check_category,live_and_system',

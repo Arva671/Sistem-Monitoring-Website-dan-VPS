@@ -32,7 +32,7 @@ class WebsiteController extends Controller
         $query = Website::query()->orderByDesc('created_at')->orderByDesc('id');
 
         $category = $request->string('category')->toString();
-        if (in_array($category, ['live_only', 'live_and_system'], true)) {
+        if (in_array($category, ['live_only', 'live_and_system', 'live_and_indexing'], true)) {
             $query->where('check_category', $category);
         } else {
             $category = '';
@@ -42,14 +42,14 @@ class WebsiteController extends Controller
         if ($status === 'normal') {
             $query->where('live_status', 'online')
                 ->where(function (Builder $q): void {
-                    $q->where('check_category', '!=', 'live_and_system')
+                    $q->whereNotIn('check_category', ['live_and_system', 'live_and_indexing'])
                         ->orWhere('login_status', '!=', 'failed');
                 });
         } elseif ($status === 'problem') {
             $query->where(function (Builder $q): void {
                 $q->whereIn('live_status', ['down', 'redirect'])
                     ->orWhere(function (Builder $sub): void {
-                        $sub->where('check_category', 'live_and_system')
+                        $sub->whereIn('check_category', ['live_and_system', 'live_and_indexing'])
                             ->where('login_status', 'failed');
                     });
             });
@@ -122,7 +122,11 @@ class WebsiteController extends Controller
                         : 'Belum pernah dicek',
                     'technical_log_lines' => [
                         'Target URL: '.$website['url'],
-                        'Kategori Cek: '.($website['check_category'] === 'live_and_system' ? 'Live + Fungsi Sistem' : 'Live Saja'),
+                        'Kategori Cek: '.match ($website['check_category']) {
+                            'live_and_system' => 'Live + Fungsi Sistem',
+                            'live_and_indexing' => 'Live + Indexing',
+                            default => 'Live Saja',
+                        },
                         $website['last_checked_at']
                             ? sprintf('Status Terakhir: HTTP %s (%d ms) — Tidak ditemukan insiden.', $website['http_status'] ?: 200, $website['response_time_ms'] ?? 0)
                             : 'Target belum pernah diperiksa. Klik "Cek Ulang Target" untuk memulai.',
@@ -149,6 +153,7 @@ class WebsiteController extends Controller
     {
         $validated = $request->validated();
         $isSystemCheck = $validated['check_category'] === 'live_and_system';
+        $hasSecondaryCheck = in_array($validated['check_category'], ['live_and_system', 'live_and_indexing'], true);
 
         Website::query()->create([
             'name' => $validated['name'],
@@ -164,7 +169,7 @@ class WebsiteController extends Controller
             'expected_keyword' => $validated['expected_keyword'] ?? null,
             'live_status' => 'pending',
             'content_status' => 'pending',
-            'login_status' => $isSystemCheck ? 'pending' : 'na',
+            'login_status' => $hasSecondaryCheck ? 'pending' : 'na',
         ]);
 
         return redirect()->route('websites.index')->with('success', 'Target website berhasil ditambahkan.');
@@ -193,6 +198,13 @@ class WebsiteController extends Controller
                 $payload['dummy_password'] = $validated['dummy_password'];
             }
             if ($website->login_status === 'na') {
+                $payload['login_status'] = 'pending';
+            }
+        } elseif ($validated['check_category'] === 'live_and_indexing') {
+            $payload['login_endpoint_url'] = null;
+            $payload['dummy_email'] = null;
+            $payload['dummy_password'] = null;
+            if ($website->login_status === 'na' || $website->check_category !== 'live_and_indexing') {
                 $payload['login_status'] = 'pending';
             }
         } else {

@@ -208,6 +208,11 @@ class MonitorFormat
                 'tone' => 'tone-danger',
                 'isWarn' => false,
             ],
+            'indexing_blocked' => [
+                'label' => 'Indexing Diblokir (Noindex)',
+                'tone' => 'tone-warn',
+                'isWarn' => true,
+            ],
             'vps_resource_full' => [
                 'label' => $context === 'dashboard' ? 'VPS Resource Penuh' : 'Resource VPS Penuh',
                 'tone' => 'tone-warn',

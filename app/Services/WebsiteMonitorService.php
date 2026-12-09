@@ -116,6 +116,13 @@ class WebsiteMonitorService
                     $responseTimeMs = max($responseTimeMs, $loginCheck['total_ms']);
                 }
             }
+        } elseif ($website->check_category === 'live_and_indexing') {
+            if ($liveStatus !== 'online') {
+                $loginStatus = 'failed';
+            } else {
+                $indexingCheck = $this->performIndexingCheck($website, $targetDisplay);
+                $loginStatus = $indexingCheck['status'];
+            }
         }
 
         $isHealthy = $liveStatus === 'online' && $loginStatus !== 'failed';
@@ -143,7 +150,7 @@ class WebsiteMonitorService
         $website->update($updatePayload);
 
         $telemetryStatus = $liveStatus === 'online' && $loginStatus === 'failed'
-            ? 'login_failed'
+            ? ($website->check_category === 'live_and_indexing' ? 'indexing_blocked' : 'login_failed')
             : $liveStatus;
 
         MonitoringLog::query()->create([
@@ -747,5 +754,106 @@ class WebsiteMonitorService
         } catch (Throwable) {
             return ['expires_at' => null, 'days_remaining' => null];
         }
+    }
+
+    /**
+     * Inspect whether a website allows search engine indexing (X-Robots-Tag, meta robots, robots.txt).
+     *
+     * @return array{status: string, issues: array<int, string>}
+     */
+    protected function performIndexingCheck(Website $website, string $targetDisplay): array
+    {
+        $issues = [];
+        $startNs = hrtime(true);
+
+        try {
+            $response = Http::timeout(8)
+                ->connectTimeout(5)
+                ->withoutVerifying()
+                ->withHeaders([
+                    'User-Agent' => 'ArdataMonitor/1.0 (+PT Ardata Media Indexing Probe)',
+                    'Accept' => 'text/html,application/xhtml+xml,*/*;q=0.8',
+                ])
+                ->get($website->url);
+
+            $xRobots = strtolower((string) $response->header('X-Robots-Tag'));
+            if ($xRobots !== '' && (str_contains($xRobots, 'noindex') || preg_match('/\bnone\b/', $xRobots) === 1)) {
+                $issues[] = 'Header HTTP X-Robots-Tag mengandung noindex/none ('.$response->header('X-Robots-Tag').')';
+            }
+
+            $html = (string) $response->body();
+            if ($html !== '' && preg_match_all('/<meta\b[^>]*>/i', $html, $metaMatches)) {
+                foreach ($metaMatches[0] as $metaTag) {
+                    if (preg_match('/name\s*=\s*["\']?(robots|googlebot)["\']?/i', $metaTag) === 1
+                        && preg_match('/content\s*=\s*["\']([^"\']+)["\']/i', $metaTag, $contentMatch) === 1) {
+                        $contentVal = strtolower($contentMatch[1]);
+                        if (str_contains($contentVal, 'noindex') || preg_match('/\bnone\b/', $contentVal) === 1) {
+                            $issues[] = 'Tag <meta name="robots"> mengandung noindex/none ('.$contentMatch[1].')';
+                            break;
+                        }
+                    }
+                }
+            }
+
+            $parsedUrl = parse_url($website->url);
+            if (! empty($parsedUrl['scheme']) && ! empty($parsedUrl['host'])) {
+                $port = isset($parsedUrl['port']) ? ':'.$parsedUrl['port'] : '';
+                $robotsUrl = $parsedUrl['scheme'].'://'.$parsedUrl['host'].$port.'/robots.txt';
+
+                try {
+                    $robotsResponse = Http::timeout(5)
+                        ->connectTimeout(3)
+                        ->withoutVerifying()
+                        ->get($robotsUrl);
+
+                    if ($robotsResponse->successful()) {
+                        $robotsBody = (string) $robotsResponse->body();
+                        $inGlobalAgent = false;
+                        foreach (preg_split('/\r\n|\r|\n/', $robotsBody) ?: [] as $line) {
+                            $clean = trim(preg_replace('/#.*$/', '', $line) ?? '');
+                            if ($clean === '') {
+                                continue;
+                            }
+                            if (preg_match('/^user-agent\s*:\s*(.+)$/i', $clean, $uaMatch) === 1) {
+                                $ua = strtolower(trim($uaMatch[1]));
+                                $inGlobalAgent = ($ua === '*' || str_contains($ua, 'googlebot'));
+
+                                continue;
+                            }
+                            if ($inGlobalAgent && preg_match('/^disallow\s*:\s*\/\s*$/i', $clean) === 1) {
+                                $issues[] = 'File robots.txt memblokir seluruh indexing (Disallow: /)';
+                                break;
+                            }
+                        }
+                    }
+                } catch (Throwable) {
+                    // robots.txt opsional; abaikan jika tidak dapat diakses
+                }
+            }
+        } catch (Throwable) {
+            return ['status' => 'failed', 'issues' => ['Gagal memeriksa status indexing halaman.']];
+        }
+
+        $elapsedMs = (int) round((hrtime(true) - $startNs) / 1_000_000);
+
+        if ($issues !== []) {
+            if (! $website->is_maintenance) {
+                $this->incidentService->recordOrUpdateIncident('website', $website->id, $targetDisplay, [
+                    'category' => 'indexing_blocked',
+                    'http_code' => 'NOINDEX',
+                    'response_time_ms' => $elapsedMs,
+                    'initial_url' => $website->url,
+                    'redirect_url' => null,
+                    'technical_log' => implode("\n", array_merge(
+                        ['Target: '.$website->url, 'Pemeriksaan Indexing Mesin Pencari mendeteksi pemblokiran:'],
+                        array_map(fn (string $issue): string => '- '.$issue, $issues)
+                    )),
+                ]);
+            }
+
+            return ['status' => 'failed', 'issues' => $issues];
+        }
+
+        return ['status' => 'success', 'issues' => []];
     }
 }

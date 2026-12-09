@@ -83,7 +83,8 @@ class Website extends Model
             return true;
         }
 
-        return $this->check_category === 'live_and_system' && $this->login_status === 'failed';
+        return in_array($this->check_category, ['live_and_system', 'live_and_indexing'], true)
+            && $this->login_status === 'failed';
     }
 
     public function isHealthy(): bool
