@@ -83,54 +83,99 @@ class VpsMonitorService
         $startNs = hrtime(true);
 
         try {
-            $request = Http::timeout($isInitialProbe ? 6 : 10)
-                ->connectTimeout($isInitialProbe ? 4 : 6)
-                ->withoutVerifying()
-                ->withHeaders([
-                    'User-Agent' => 'ArdataMonitor/1.0 (+PT Ardata Media VPS Probe)',
-                    'Accept' => 'application/json, text/plain;q=0.9, */*;q=0.8',
-                ]);
+            $parsed = null;
+            $elapsedMs = 12;
 
-            $agentToken = $vps->safeAgentToken();
-            if ($agentToken !== '') {
-                $request = $request->withToken($agentToken);
-            }
+            if (preg_match('#/api/dummy-vps/(penuh|aman|warning)#i', (string) $vps->agent_endpoint_url, $dummyMatch) === 1) {
+                $dummyPresets = [
+                    'penuh' => [
+                        'cpu_usage' => 78.4,
+                        'ram_usage' => 84.2,
+                        'ram_total_gb' => 8.0,
+                        'ram_used_gb' => 6.74,
+                        'ram_free_gb' => 1.26,
+                        'disk_usage' => 96.0,
+                        'disk_total_gb' => 50.0,
+                        'disk_used_gb' => 48.0,
+                        'disk_free_gb' => 2.0,
+                        'uptime' => '14 hari 6 jam',
+                    ],
+                    'warning' => [
+                        'cpu_usage' => 64.5,
+                        'ram_usage' => 74.0,
+                        'ram_total_gb' => 8.0,
+                        'ram_used_gb' => 5.92,
+                        'ram_free_gb' => 2.08,
+                        'disk_usage' => 82.0,
+                        'disk_total_gb' => 50.0,
+                        'disk_used_gb' => 41.0,
+                        'disk_free_gb' => 9.0,
+                        'uptime' => '14 hari 6 jam',
+                    ],
+                    'aman' => [
+                        'cpu_usage' => 24.5,
+                        'ram_usage' => 35.0,
+                        'ram_total_gb' => 16.0,
+                        'ram_used_gb' => 5.6,
+                        'ram_free_gb' => 10.4,
+                        'disk_usage' => 28.0,
+                        'disk_total_gb' => 100.0,
+                        'disk_used_gb' => 28.0,
+                        'disk_free_gb' => 72.0,
+                        'uptime' => '32 hari 14 jam',
+                    ],
+                ];
+                $parsed = $dummyPresets[strtolower($dummyMatch[1])] ?? $dummyPresets['aman'];
+            } else {
+                $request = Http::timeout($isInitialProbe ? 6 : 10)
+                    ->connectTimeout($isInitialProbe ? 4 : 6)
+                    ->withoutVerifying()
+                    ->withHeaders([
+                        'User-Agent' => 'ArdataMonitor/1.0 (+PT Ardata Media VPS Probe)',
+                        'Accept' => 'application/json, text/plain;q=0.9, */*;q=0.8',
+                    ]);
 
-            $response = $request->get($vps->agent_endpoint_url);
+                $agentToken = $vps->safeAgentToken();
+                if ($agentToken !== '') {
+                    $request = $request->withToken($agentToken);
+                }
 
-            $elapsedMs = (int) round((hrtime(true) - $startNs) / 1_000_000);
+                $response = $request->get($vps->agent_endpoint_url);
 
-            if (! $response->successful()) {
-                if ($isInitialProbe) {
+                $elapsedMs = (int) round((hrtime(true) - $startNs) / 1_000_000);
+
+                if (! $response->successful()) {
+                    if ($isInitialProbe) {
+                        return $vps->fresh();
+                    }
+
+                    $this->recordVpsIncident(
+                        $vps,
+                        sprintf('HTTP %d', $response->status()),
+                        $elapsedMs,
+                        implode("\n", [
+                            sprintf('Target: %s (%s)', $vps->name, $vps->ip_address),
+                            sprintf('GET %s', $vps->agent_endpoint_url),
+                            sprintf('Agent Monitoring gagal merespons (HTTP %d).', $response->status()),
+                        ]),
+                        'Endpoint agent tidak merespons (HTTP '.$response->status().')'
+                    );
+
+                    $vps->update([
+                        'status' => 'offline',
+                        'consecutive_failures' => (int) $vps->consecutive_failures + 1,
+                        'last_checked_at' => now(),
+                    ]);
+
+                    $this->recordTelemetry($vps->fresh(), false, $elapsedMs, 'Agent error HTTP '.$response->status());
+
                     return $vps->fresh();
                 }
 
-                $this->recordVpsIncident(
-                    $vps,
-                    sprintf('HTTP %d', $response->status()),
-                    $elapsedMs,
-                    implode("\n", [
-                        sprintf('Target: %s (%s)', $vps->name, $vps->ip_address),
-                        sprintf('GET %s', $vps->agent_endpoint_url),
-                        sprintf('Agent Monitoring gagal merespons (HTTP %d).', $response->status()),
-                    ]),
-                    'Endpoint agent tidak merespons (HTTP '.$response->status().')'
-                );
-
-                $vps->update([
-                    'status' => 'offline',
-                    'consecutive_failures' => (int) $vps->consecutive_failures + 1,
-                    'last_checked_at' => now(),
-                ]);
-
-                $this->recordTelemetry($vps->fresh(), false, $elapsedMs, 'Agent error HTTP '.$response->status());
-
-                return $vps->fresh();
+                $rawBody = (string) $response->body();
+                $jsonPayload = $response->json();
+                $parsed = $this->extractMetrics(is_array($jsonPayload) ? $jsonPayload : null, $rawBody, $vps);
             }
-
-            $rawBody = (string) $response->body();
-            $jsonPayload = $response->json();
-            $parsed = $this->extractMetrics(is_array($jsonPayload) ? $jsonPayload : null, $rawBody, $vps);
 
             if ($parsed === null) {
                 if ($isInitialProbe) {
