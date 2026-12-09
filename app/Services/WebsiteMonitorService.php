@@ -478,6 +478,13 @@ class WebsiteMonitorService
                     $contentStatus = 'valid';
                     $redirectTargetUrl = null;
                     $detectedTechStack = $this->detectTechStack($response->headers(), $body);
+                    if (empty($website->tech_stack) && $detectedTechStack === null) {
+                        $detectedTechStack = (new AiDiagnosisService)->detectTechStackWithAi(
+                            $website->url,
+                            $response->headers(),
+                            $body
+                        ) ?? 'HTML Static';
+                    }
                 } else {
                     $liveStatus = 'down';
                     $contentStatus = 'down';
