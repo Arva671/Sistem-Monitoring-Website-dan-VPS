@@ -22,24 +22,6 @@
       "dest": "/api/index.php"
     }
   ],
-  "crons": [
-    {
-      "path": "/cron/monitor",
-      "schedule": "*/5 * * * *"
-    },
-    {
-      "path": "/cron/seo",
-      "schedule": "0 * * * *"
-    },
-    {
-      "path": "/cron/recap",
-      "schedule": "0 */3 * * *"
-    },
-    {
-      "path": "/cron/prune",
-      "schedule": "0 2 * * *"
-    }
-  ],
   "env": {
     "APP_ENV": "production",
     "APP_DEBUG": "false",
