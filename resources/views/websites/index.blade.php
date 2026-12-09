@@ -253,7 +253,9 @@
                                                 'deindexed' => ['De-indexed', 'tone-danger'],
                                                 default => $website['login_status'] === 'failed'
                                                     ? ['Diblokir Teknis', 'tone-danger']
-                                                    : ['Menunggu Cek GSC/SERP', 'tone-neutral'],
+                                                    : ($website['login_status'] === 'success'
+                                                        ? ['Indexable (Teknis OK)', 'tone-ok']
+                                                        : ['Menunggu Cek GSC/SERP', 'tone-neutral']),
                                             };
 
                                             $auditChips = [];
@@ -304,7 +306,7 @@
                                 </td>
                                 <td class="mono">{{ MonitorFormat::responseTime($website['response_time_ms']) }}</td>
                                 <td>
-                                    <div class="table-actions" x-data="{ checkingRow: false }">
+                                    <div class="table-actions" style="display: grid; grid-template-columns: repeat(3, max-content); gap: 6px; align-items: center; justify-content: start;" x-data="{ checkingRow: false }">
                                         @if(!auth()->check() || auth()->user()->isAdmin())
                                             <form
                                                 method="POST"

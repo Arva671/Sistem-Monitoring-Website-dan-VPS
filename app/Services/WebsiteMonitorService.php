@@ -429,6 +429,7 @@ class WebsiteMonitorService
                     if (! $contentCheck['valid']) {
                         $liveStatus = 'down';
                         $contentStatus = 'invalid';
+                        $detectedTechStack = $this->detectTechStack($response->headers(), $body) ?? 'HTML Static';
 
                         $this->incidentService->recordOrUpdateIncident('website', $website->id, $targetDisplay, [
                             'category' => 'website_down',
