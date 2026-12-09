@@ -29,11 +29,17 @@ return [
 
     'ai' => [
         'enabled' => filter_var(env('AI_ENABLED', true), FILTER_VALIDATE_BOOL),
-        'provider' => env('AI_PROVIDER', 'gemini'),
+        'provider' => env('AI_PROVIDER', 'deepseek'),
         'api_key' => env('AI_API_KEY'),
-        'model' => env('AI_MODEL', 'gemini-3.5-flash-lite'),
+        'model' => env('AI_MODEL', 'deepseek-chat'),
         'base_url' => env('AI_BASE_URL'),
         'timeout' => (int) env('AI_TIMEOUT', 15),
+    ],
+
+    'google_cse' => [
+        'api_key' => env('GOOGLE_CSE_API_KEY'),
+        'cx' => env('GOOGLE_CSE_CX'),
+        'endpoint' => env('GOOGLE_CSE_ENDPOINT', 'https://www.googleapis.com/customsearch/v1'),
     ],
 
 ];

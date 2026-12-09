@@ -163,11 +163,12 @@ class WebsiteMonitorService
             'http_status' => $httpStatus,
             'login_status' => $loginStatus,
             'response_time_ms' => $responseTimeMs,
-            'summary' => $this->buildMonitoringSummary($liveStatus, $loginStatus, $httpStatus, $responseTimeMs),
+            'summary' => $liveProbe['ai_summary'] ?? $this->buildMonitoringSummary($liveStatus, $loginStatus, $httpStatus, $responseTimeMs),
             'details' => [
                 'url' => $website->url,
                 'content_status' => $contentStatus,
                 'redirect_target_url' => $redirectTargetUrl,
+                'engine' => (new AiDiagnosisService)->isConfigured() ? (new AiDiagnosisService)->activeProviderLabel() : 'Standard Probe',
             ],
             'checked_at' => now(),
         ]);
@@ -327,6 +328,7 @@ class WebsiteMonitorService
         $redirectTargetUrl = null;
         $responseTimeMs = null;
         $detectedTechStack = null;
+        $aiSummary = null;
 
         try {
             while ($hop <= $maxSameHostHops) {
@@ -443,7 +445,20 @@ class WebsiteMonitorService
                     $liveStatus = 'online';
                     $contentStatus = 'valid';
                     $redirectTargetUrl = null;
-                    $detectedTechStack = $this->detectTechStack($response->headers(), $body, $website->url);
+                    $aiService = new AiDiagnosisService;
+                    $aiWebResult = $aiService->analyzeWebCheck(
+                        $website->url,
+                        $httpStatus,
+                        $response->headers(),
+                        $body,
+                        null,
+                        $responseTimeMs
+                    );
+                    $detectedTechStack = ($aiWebResult['tech_stack'] ?? null)
+                        ?? $this->detectTechStack($response->headers(), $body);
+                    if ($aiWebResult !== null && $aiWebResult['summary'] !== '') {
+                        $aiSummary = '['.$aiService->activeProviderLabel().'] '.$aiWebResult['summary'];
+                    }
                 } else {
                     $liveStatus = 'down';
                     $contentStatus = 'down';
@@ -493,6 +508,7 @@ class WebsiteMonitorService
             'redirect_target_url' => $redirectTargetUrl,
             'response_time_ms' => $responseTimeMs,
             'detected_tech_stack' => $detectedTechStack,
+            'ai_summary' => $aiSummary,
         ];
     }
 

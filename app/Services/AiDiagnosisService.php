@@ -10,9 +10,29 @@ use Throwable;
 
 class AiDiagnosisService
 {
+    private const DEFAULT_DEEPSEEK_URL = 'https://api.deepseek.com/v1/chat/completions';
+
     private const DEFAULT_GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta';
 
     private const DEFAULT_OPENAI_URL = 'https://api.openai.com/v1/chat/completions';
+
+    public function isConfigured(): bool
+    {
+        return (bool) config('services.ai.enabled', true)
+            && trim((string) config('services.ai.api_key', '')) !== '';
+    }
+
+    public function activeProviderLabel(): string
+    {
+        $provider = strtolower(trim((string) config('services.ai.provider', 'deepseek')));
+
+        return match ($provider) {
+            'deepseek' => 'AI DeepSeek',
+            'gemini' => 'AI Gemini',
+            'openai' => 'AI OpenAI',
+            default => 'AI '.ucfirst($provider),
+        };
+    }
 
     /**
      * Analyze an incident using the configured AI provider and cache the result on the ErrorLog record.
@@ -49,15 +69,13 @@ class AiDiagnosisService
             ];
         }
 
-        $provider = strtolower(trim((string) config('services.ai.provider', 'gemini')));
-        $model = trim((string) config('services.ai.model', 'gemini-3.5-flash-lite'));
+        $provider = strtolower(trim((string) config('services.ai.provider', 'deepseek')));
+        $model = trim((string) config('services.ai.model', 'deepseek-chat'));
         $timeout = max(5, (int) config('services.ai.timeout', 15));
         $prompt = $this->buildPrompt($log);
 
         try {
-            $summary = $provider === 'gemini'
-                ? $this->requestGemini($apiKey, $model, $prompt, $timeout)
-                : $this->requestOpenAiCompatible($apiKey, $model, $prompt, $timeout);
+            $summary = $this->requestConfiguredProvider($provider, $apiKey, $model, $prompt, $timeout);
 
             if ($summary === null || trim($summary) === '') {
                 return [
@@ -108,8 +126,8 @@ class AiDiagnosisService
             return null;
         }
 
-        $provider = strtolower(trim((string) config('services.ai.provider', 'gemini')));
-        $model = trim((string) config('services.ai.model', 'gemini-3.5-flash-lite'));
+        $provider = strtolower(trim((string) config('services.ai.provider', 'deepseek')));
+        $model = trim((string) config('services.ai.model', 'deepseek-chat'));
         $timeout = min(8, max(4, (int) config('services.ai.timeout', 8)));
 
         $interestingHeaders = [];
@@ -149,9 +167,7 @@ class AiDiagnosisService
         ]);
 
         try {
-            $raw = $provider === 'gemini'
-                ? $this->requestGemini($apiKey, $model, $prompt, $timeout)
-                : $this->requestOpenAiCompatible($apiKey, $model, $prompt, $timeout);
+            $raw = $this->requestConfiguredProvider($provider, $apiKey, $model, $prompt, $timeout);
 
             if (! is_string($raw)) {
                 return null;
@@ -170,6 +186,152 @@ class AiDiagnosisService
 
             return null;
         }
+    }
+
+    /**
+     * Evaluate a live website check using DeepSeek AI (content integrity, tech stack, and concise summary).
+     *
+     * @param  array<string, array<int, string>|string>  $headers
+     * @return array{is_healthy: bool, tech_stack: ?string, summary: string, issue: ?string}|null
+     */
+    public function analyzeWebCheck(
+        string $url,
+        ?int $httpStatus,
+        array $headers,
+        string $htmlBody,
+        ?string $redirectUrl = null,
+        ?int $responseTimeMs = null
+    ): ?array {
+        if (! $this->isConfigured()) {
+            return null;
+        }
+
+        $snippet = trim(preg_replace('/\s+/', ' ', mb_substr($htmlBody, 0, 1800)) ?? '');
+        $headerSummary = [];
+        foreach ($headers as $key => $val) {
+            $lower = strtolower((string) $key);
+            if (in_array($lower, ['server', 'x-powered-by', 'x-generator', 'content-type', 'location', 'x-robots-tag'], true)) {
+                $headerSummary[] = $key.': '.mb_substr(is_array($val) ? implode('; ', $val) : (string) $val, 0, 140);
+            }
+        }
+
+        $prompt = implode("\n", [
+            'Kamu adalah AI Monitoring Engine (DeepSeek) untuk memeriksa kesehatan website.',
+            'Analisa data hasil pengecekan HTTP website berikut dan balas HANYA JSON valid tanpa markdown:',
+            '{"is_healthy": true/false, "tech_stack": "nama singkat atau null", "summary": "ringkasan 1 kalimat bahasa Indonesia", "issue": "penjelasan singkat jika bermasalah atau null"}',
+            '',
+            'URL: '.$url,
+            'HTTP Status: '.($httpStatus ?? 'Timeout/Error'),
+            'Response Time: '.($responseTimeMs !== null ? $responseTimeMs.' ms' : '-'),
+            'Redirect URL: '.($redirectUrl ?: '-'),
+            'Headers: '.($headerSummary !== [] ? implode(' | ', $headerSummary) : '-'),
+            'HTML Snippet: '.($snippet !== '' ? $snippet : '-'),
+        ]);
+
+        $decoded = $this->requestJsonFromAi($prompt, 8);
+        if (! is_array($decoded)) {
+            return null;
+        }
+
+        $techStack = isset($decoded['tech_stack']) && is_string($decoded['tech_stack']) && trim($decoded['tech_stack']) !== '' && strtoupper(trim($decoded['tech_stack'])) !== 'UNKNOWN'
+            ? mb_substr(trim($decoded['tech_stack']), 0, 60)
+            : null;
+
+        return [
+            'is_healthy' => (bool) ($decoded['is_healthy'] ?? ($httpStatus === 200)),
+            'tech_stack' => $techStack,
+            'summary' => trim((string) ($decoded['summary'] ?? '')),
+            'issue' => isset($decoded['issue']) && is_string($decoded['issue']) && trim($decoded['issue']) !== '' ? trim($decoded['issue']) : null,
+        ];
+    }
+
+    /**
+     * Evaluate VPS resource metrics using DeepSeek AI.
+     *
+     * @return array{status: string, summary: string, recommendation: ?string}|null
+     */
+    public function analyzeVpsCheck(
+        string $name,
+        string $ip,
+        float $cpu,
+        float $ram,
+        float $disk,
+        int $threshold,
+        ?string $uptime = null
+    ): ?array {
+        if (! $this->isConfigured()) {
+            return null;
+        }
+
+        $prompt = implode("\n", [
+            'Kamu adalah AI Monitoring Engine (DeepSeek) untuk memeriksa kesehatan server VPS.',
+            'Analisa metrik resource VPS berikut dan balas HANYA JSON valid tanpa markdown:',
+            '{"status": "aman|warning|penuh", "summary": "ringkasan 1 kalimat bahasa Indonesia", "recommendation": "saran singkat jika warning/penuh atau null"}',
+            '',
+            sprintf('Server: %s (%s)', $name, $ip),
+            sprintf('CPU: %.1f%% | RAM: %.1f%% | Disk: %.1f%% | Ambang Batas: %d%%', $cpu, $ram, $disk, $threshold),
+            'Uptime: '.($uptime ?: '-'),
+        ]);
+
+        $decoded = $this->requestJsonFromAi($prompt, 8);
+        if (! is_array($decoded)) {
+            return null;
+        }
+
+        $status = strtolower(trim((string) ($decoded['status'] ?? '')));
+        if (! in_array($status, ['aman', 'warning', 'penuh'], true)) {
+            $status = VpsMonitorService::evaluateResourceStatus($cpu, $ram, $disk, $threshold);
+        }
+
+        return [
+            'status' => $status,
+            'summary' => trim((string) ($decoded['summary'] ?? '')),
+            'recommendation' => isset($decoded['recommendation']) && is_string($decoded['recommendation']) && trim($decoded['recommendation']) !== ''
+                ? trim($decoded['recommendation'])
+                : null,
+        ];
+    }
+
+    /**
+     * Evaluate SEO & Live Indexing signals using DeepSeek AI.
+     *
+     * @param  array<string, mixed>  $signals
+     * @return array{is_healthy: bool, issues: array<int, string>, summary: string}|null
+     */
+    public function analyzeSeoCheck(string $url, array $signals): ?array
+    {
+        if (! $this->isConfigured()) {
+            return null;
+        }
+
+        $prompt = implode("\n", [
+            'Kamu adalah AI SEO & Indexing Auditor (DeepSeek) untuk tim IT PT Ardata Media.',
+            'Analisa data audit SEO & indexing berikut dan balas HANYA JSON valid tanpa markdown:',
+            '{"is_healthy": true/false, "issues": ["daftar masalah singkat bahasa Indonesia jika ada"], "summary": "ringkasan 1 kalimat bahasa Indonesia"}',
+            '',
+            'URL: '.$url,
+            'Data Audit: '.json_encode($signals, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
+        ]);
+
+        $decoded = $this->requestJsonFromAi($prompt, 8);
+        if (! is_array($decoded)) {
+            return null;
+        }
+
+        $issues = [];
+        if (isset($decoded['issues']) && is_array($decoded['issues'])) {
+            foreach ($decoded['issues'] as $item) {
+                if (is_string($item) && trim($item) !== '') {
+                    $issues[] = trim($item);
+                }
+            }
+        }
+
+        return [
+            'is_healthy' => (bool) ($decoded['is_healthy'] ?? ($issues === [])),
+            'issues' => array_slice($issues, 0, 5),
+            'summary' => trim((string) ($decoded['summary'] ?? '')),
+        ];
     }
 
     /**
@@ -307,22 +469,69 @@ class AiDiagnosisService
         return $texts !== [] ? implode("\n", $texts) : null;
     }
 
-    protected function requestOpenAiCompatible(string $apiKey, string $model, string $prompt, int $timeout): ?string
+    protected function requestConfiguredProvider(string $provider, string $apiKey, string $model, string $prompt, int $timeout): ?string
+    {
+        if ($provider === 'gemini') {
+            return $this->requestGemini($apiKey, $model, $prompt, $timeout);
+        }
+
+        return $this->requestOpenAiCompatible($apiKey, $model, $prompt, $timeout, $provider);
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    protected function requestJsonFromAi(string $prompt, int $timeout = 8): ?array
+    {
+        $apiKey = trim((string) config('services.ai.api_key', ''));
+        if ($apiKey === '') {
+            return null;
+        }
+
+        $provider = strtolower(trim((string) config('services.ai.provider', 'deepseek')));
+        $model = trim((string) config('services.ai.model', 'deepseek-chat'));
+
+        try {
+            $raw = $this->requestConfiguredProvider($provider, $apiKey, $model, $prompt, min($timeout, max(4, (int) config('services.ai.timeout', 15))));
+            if (! is_string($raw) || trim($raw) === '') {
+                return null;
+            }
+
+            $cleaned = trim($raw);
+            if (preg_match('/```(?:json)?\s*(\{.*?\})\s*```/is', $cleaned, $m) === 1) {
+                $cleaned = $m[1];
+            } elseif (preg_match('/(\{.*\})/s', $cleaned, $m) === 1) {
+                $cleaned = $m[1];
+            }
+
+            $decoded = json_decode($cleaned, true);
+
+            return is_array($decoded) ? $decoded : null;
+        } catch (Throwable $e) {
+            Log::debug('AI structured check failed: '.$e->getMessage());
+
+            return null;
+        }
+    }
+
+    protected function requestOpenAiCompatible(string $apiKey, string $model, string $prompt, int $timeout, string $provider = 'deepseek'): ?string
     {
         $configuredBase = trim((string) config('services.ai.base_url', ''));
-        $endpoint = $configuredBase !== '' ? $configuredBase : self::DEFAULT_OPENAI_URL;
+        $defaultUrl = $provider === 'deepseek' ? self::DEFAULT_DEEPSEEK_URL : self::DEFAULT_OPENAI_URL;
+        $endpoint = $configuredBase !== '' ? $configuredBase : $defaultUrl;
+        $defaultModel = $provider === 'deepseek' ? 'deepseek-chat' : 'gpt-4o-mini';
 
         $response = Http::timeout($timeout)
             ->acceptJson()
             ->withToken($apiKey)
             ->post($endpoint, [
-                'model' => $model !== '' ? $model : 'gpt-4o-mini',
+                'model' => $model !== '' ? $model : $defaultModel,
                 'temperature' => 0.2,
                 'max_tokens' => 500,
                 'messages' => [
                     [
                         'role' => 'system',
-                        'content' => 'Kamu adalah AI Incident Analyst untuk tim IT PT Ardata Media. Jawab ringkas dalam Bahasa Indonesia.',
+                        'content' => 'Kamu adalah AI Monitoring & Incident Analyst (DeepSeek) untuk tim IT PT Ardata Media. Jawab ringkas dalam Bahasa Indonesia.',
                     ],
                     [
                         'role' => 'user',
@@ -333,7 +542,7 @@ class AiDiagnosisService
 
         if (! $response->successful()) {
             $apiMessage = $response->json('error.message');
-            throw new \RuntimeException($apiMessage ?: 'OpenAI-compatible API HTTP '.$response->status());
+            throw new \RuntimeException($apiMessage ?: ucfirst($provider).' API HTTP '.$response->status());
         }
 
         $content = $response->json('choices.0.message.content');

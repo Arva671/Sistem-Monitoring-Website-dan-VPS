@@ -3,6 +3,7 @@
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\ErrorLogController;
 use App\Http\Controllers\NotificationHistoryController;
+use App\Http\Controllers\SeoIndexingController;
 use App\Http\Controllers\VpsController;
 use App\Http\Controllers\WebsiteController;
 use App\Http\Controllers\WhatsappSettingController;
@@ -20,6 +21,11 @@ Route::put('/websites/{website}', [WebsiteController::class, 'update'])->whereNu
 Route::delete('/websites/{website}', [WebsiteController::class, 'destroy'])->whereNumber('website')->name('websites.destroy');
 Route::post('/websites/{website}/check', [WebsiteController::class, 'check'])->whereNumber('website')->name('websites.check');
 Route::patch('/websites/{website}/maintenance', [WebsiteController::class, 'toggleMaintenance'])->whereNumber('website')->name('websites.maintenance');
+
+// SEO & Live Indexing Check
+Route::get('/seo-indexing', [SeoIndexingController::class, 'index'])->name('seo.index');
+Route::post('/seo-indexing/check-all', [SeoIndexingController::class, 'checkAll'])->name('seo.check-all');
+Route::post('/seo-indexing/{website}/check', [SeoIndexingController::class, 'check'])->whereNumber('website')->name('seo.check');
 
 // Server VPS
 Route::get('/vps', [VpsController::class, 'index'])->name('vps.index');

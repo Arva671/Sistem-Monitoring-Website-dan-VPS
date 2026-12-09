@@ -213,6 +213,11 @@ class MonitorFormat
                 'tone' => 'tone-warn',
                 'isWarn' => true,
             ],
+            'seo_deindexed' => [
+                'label' => 'URL De-Index Google',
+                'tone' => 'tone-danger',
+                'isWarn' => false,
+            ],
             'vps_resource_full' => [
                 'label' => $context === 'dashboard' ? 'VPS Resource Penuh' : 'Resource VPS Penuh',
                 'tone' => 'tone-warn',

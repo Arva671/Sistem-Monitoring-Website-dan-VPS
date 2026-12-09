@@ -282,6 +282,7 @@ class FonnteService
                 'redirect_detected' => 'Redirect Asing',
                 'login_failed' => 'Login Gagal',
                 'indexing_blocked' => 'Indexing Diblokir',
+                'seo_deindexed' => 'URL De-Index Google',
                 'vps_resource_full' => 'VPS Resource',
                 default => 'Website Down',
             };
