@@ -692,7 +692,18 @@ Alpine.data('websitePage', (config = {}) => ({
     this.urlPopupWebsite = website;
     this.syncBackgroundHoldFlag();
 
-    const cached = this.urlPopupCache[website.id];
+    let cached = this.urlPopupCache[website.id];
+    if (!cached) {
+      try {
+        const raw = window.sessionStorage.getItem(`ardata_seo_urls_${website.id}`);
+        if (raw) {
+          cached = JSON.parse(raw);
+          this.urlPopupCache[website.id] = cached;
+        }
+      } catch {
+        cached = null;
+      }
+    }
     if (cached && this.urlPopupFilterStatus === '' && this.urlPopupSearch.trim() === '') {
       this.urlPopupItems = Array.isArray(cached.items) ? cached.items : [];
       this.urlPopupSitemaps = Array.isArray(cached.sitemaps) ? cached.sitemaps : (Array.isArray(website.sitemap_urls) ? website.sitemap_urls : []);
@@ -749,11 +760,17 @@ Alpine.data('websitePage', (config = {}) => ({
           this.discoveredCounts[this.urlPopupWebsite.id] = Number(data.summary.total ?? 0);
         }
         if (!this.urlPopupFilterStatus && !this.urlPopupSearch.trim()) {
-          this.urlPopupCache[this.urlPopupWebsite.id] = {
+          const entry = {
             items: this.urlPopupItems,
             sitemaps: this.urlPopupSitemaps,
             summary: this.urlPopupSummary,
           };
+          this.urlPopupCache[this.urlPopupWebsite.id] = entry;
+          try {
+            window.sessionStorage.setItem(`ardata_seo_urls_${this.urlPopupWebsite.id}`, JSON.stringify(entry));
+          } catch {
+            // ignore quota errors
+          }
         }
       }
     } catch {
