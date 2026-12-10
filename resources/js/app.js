@@ -680,21 +680,17 @@ Alpine.data('websitePage', (config = {}) => ({
 
   async openUrlPopup(website) {
     if (!website?.id) return;
+    this.stopBatchCheckSeoUrls();
     this.urlPopupWebsite = website;
     this.urlPopupItems = [];
     this.urlPopupFilterStatus = '';
     this.urlPopupSearch = '';
     this.urlPopupSummary = { total: 0, indexed: 0, indexable: 0, not_indexed_yet: 0, blocked_technical: 0, deindexed: 0, pending: 0 };
     await this.fetchUrlPopupList();
-
-    if (Number(this.urlPopupSummary?.total || 0) <= 1 && this.urlPopupWebsite?.id === website.id) {
-      await this.discoverPopupUrls();
-    }
   },
 
   closeUrlPopup() {
-    this.urlPopupBatchStopRequested = true;
-    this.urlPopupBatchChecking = false;
+    this.stopBatchCheckSeoUrls();
     this.urlPopupWebsite = null;
     this.urlPopupItems = [];
     this.checkingSeoUrlId = null;
@@ -839,15 +835,57 @@ Alpine.data('websitePage', (config = {}) => ({
     }
   },
 
+  urlPopupRunId: 0,
+  urlPopupAbortController: null,
+
   stopBatchCheckSeoUrls() {
     this.urlPopupBatchStopRequested = true;
+    this.urlPopupRunId += 1;
+    if (this.urlPopupAbortController) {
+      try {
+        this.urlPopupAbortController.abort();
+      } catch {
+        // ignore abort errors
+      }
+      this.urlPopupAbortController = null;
+    }
+    this.urlPopupBatchChecking = false;
+    this.checkingSeoUrlId = null;
   },
 
-  async checkAllPopupSeoUrls() {
-    if (this.urlPopupBatchChecking || this.urlPopupLoading || this.urlPopupDiscovering) return;
-    const queue = this.urlPopupItems.filter((item) => Boolean(item?.check_url));
+  async startBatchCheckSeoUrls(forceAll = false) {
+    if (this.urlPopupBatchChecking || this.urlPopupLoading || this.urlPopupDiscovering || !this.urlPopupWebsite) return;
+
+    const pendingCount = Number(this.urlPopupSummary?.pending || 0);
+    const resumePendingOnly = !forceAll && pendingCount > 0;
+
+    let queue = [];
+    if (resumePendingOnly) {
+      queue = this.urlPopupItems.filter(
+        (item) => Boolean(item?.check_url) && (item.index_status || 'pending') === 'pending'
+      );
+      if (queue.length === 0 && this.urlPopupWebsite?.list_url) {
+        try {
+          const res = await fetch(`${this.urlPopupWebsite.list_url}?status=pending`, {
+            headers: { Accept: 'application/json' },
+          });
+          const payload = await res.json().catch(() => ({}));
+          if (res.ok && payload.ok && Array.isArray(payload.urls)) {
+            queue = payload.urls.filter((item) => Boolean(item?.check_url));
+          }
+        } catch {
+          queue = [];
+        }
+      }
+    } else {
+      queue = this.urlPopupItems.filter((item) => Boolean(item?.check_url));
+    }
+
     if (queue.length === 0) return;
 
+    const runId = ++this.urlPopupRunId;
+    const controller = new AbortController();
+    this.urlPopupAbortController = controller;
     this.urlPopupBatchChecking = true;
     this.urlPopupBatchStopRequested = false;
     this.urlPopupBatchDone = 0;
@@ -859,10 +897,12 @@ Alpine.data('websitePage', (config = {}) => ({
 
     let succeeded = 0;
     let failed = 0;
+    let aborted = false;
 
     try {
       for (const item of queue) {
-        if (this.urlPopupBatchStopRequested || !this.urlPopupWebsite) {
+        if (runId !== this.urlPopupRunId || this.urlPopupBatchStopRequested || !this.urlPopupWebsite) {
+          aborted = true;
           break;
         }
 
@@ -871,6 +911,7 @@ Alpine.data('websitePage', (config = {}) => ({
         try {
           const response = await fetch(item.check_url, {
             method: 'POST',
+            signal: controller.signal,
             headers: {
               Accept: 'application/json',
               'Content-Type': 'application/json',
@@ -878,6 +919,11 @@ Alpine.data('websitePage', (config = {}) => ({
             },
             body: JSON.stringify({}),
           });
+
+          if (runId !== this.urlPopupRunId) {
+            aborted = true;
+            break;
+          }
 
           const data = await response.json().catch(() => ({}));
           const ok = response.ok && Boolean(data.ok);
@@ -894,25 +940,33 @@ Alpine.data('websitePage', (config = {}) => ({
           } else {
             failed++;
           }
-        } catch {
+        } catch (err) {
+          if (err?.name === 'AbortError' || runId !== this.urlPopupRunId) {
+            aborted = true;
+            break;
+          }
           failed++;
         }
 
-        this.urlPopupBatchDone++;
+        if (runId === this.urlPopupRunId) {
+          this.urlPopupBatchDone++;
+        }
       }
     } finally {
-      const wasStopped = this.urlPopupBatchStopRequested;
       const doneCount = this.urlPopupBatchDone;
       const totalCount = this.urlPopupBatchTotal;
 
-      this.checkingSeoUrlId = null;
-      this.urlPopupBatchChecking = false;
-      this.urlPopupBatchStopRequested = false;
+      if (runId === this.urlPopupRunId) {
+        this.checkingSeoUrlId = null;
+        this.urlPopupBatchChecking = false;
+        this.urlPopupBatchStopRequested = false;
+        this.urlPopupAbortController = null;
+      }
 
       if (doneCount > 0) {
-        const msg = wasStopped
-          ? `Cek index dihentikan (${doneCount}/${totalCount} URL selesai: ${succeeded} berhasil${failed > 0 ? `, ${failed} gagal` : ''}).`
-          : `Cek index selesai untuk semua ${totalCount} URL (${succeeded} berhasil${failed > 0 ? `, ${failed} gagal` : ''}).`;
+        const msg = aborted
+          ? `Cek index dihentikan (${doneCount}/${totalCount} URL tersimpan: ${succeeded} berhasil${failed > 0 ? `, ${failed} gagal` : ''}).`
+          : `Cek index selesai untuk ${totalCount} URL (${succeeded} berhasil${failed > 0 ? `, ${failed} gagal` : ''}).`;
 
         window.dispatchEvent(
           new CustomEvent('notify', {
@@ -924,6 +978,10 @@ Alpine.data('websitePage', (config = {}) => ({
         );
       }
     }
+  },
+
+  async checkAllPopupSeoUrls() {
+    await this.startBatchCheckSeoUrls(false);
   },
 }));
 

@@ -1176,14 +1176,29 @@
                                 type="button"
                                 class="button button-outline"
                                 x-show="!urlPopupBatchChecking"
-                                :disabled="urlPopupDiscovering || urlPopupLoading || urlPopupItems.length === 0"
-                                @click="checkAllPopupSeoUrls()"
+                                :disabled="urlPopupDiscovering || urlPopupLoading || Number(urlPopupSummary.total || 0) === 0"
+                                @click="startBatchCheckSeoUrls(Number(urlPopupSummary.pending || 0) === 0)"
                             >
                                 <svg aria-hidden="true" class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
                                     <path d="m9 12 2 2 4-4"></path>
                                     <circle cx="12" cy="12" r="9"></circle>
                                 </svg>
-                                <span>Cek Index Semua</span>
+                                <span x-text="Number(urlPopupSummary.pending || 0) > 0
+                                    ? ('Lanjutkan Cek (' + urlPopupSummary.pending + ' tersisa)')
+                                    : ('Cek Ulang Semua (' + Number(urlPopupSummary.total || 0) + ')')">Cek Index</span>
+                            </button>
+
+                            <button
+                                type="button"
+                                class="button button-outline"
+                                x-show="!urlPopupBatchChecking && Number(urlPopupSummary.pending || 0) > 0 && Number(urlPopupSummary.total || 0) > Number(urlPopupSummary.pending || 0)"
+                                x-cloak
+                                :disabled="urlPopupDiscovering || urlPopupLoading"
+                                @click="startBatchCheckSeoUrls(true)"
+                                title="Paksa cek ulang seluruh URL dari awal"
+                                style="font-size: 12px;"
+                            >
+                                <span>Cek Ulang Semua</span>
                             </button>
 
                             <button
