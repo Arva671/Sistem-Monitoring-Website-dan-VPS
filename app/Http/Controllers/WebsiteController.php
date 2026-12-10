@@ -95,7 +95,7 @@ class WebsiteController extends Controller
             });
         }
 
-        $paginator = $query->paginate(25)->withQueryString();
+        $paginator = $query->paginate(1000)->withQueryString();
         $websiteModels = $paginator->getCollection();
         $websites = WebsiteResource::collection($websiteModels)->resolve();
         $websiteModelsById = $websiteModels->keyBy('id');
@@ -218,6 +218,11 @@ class WebsiteController extends Controller
 
         if ($validated['check_category'] === 'live_and_indexing') {
             $this->syncWebsiteSeoProperty($website, $request, $validated);
+            try {
+                $this->seoUrlDiscoveryService->discoverForWebsite($website);
+            } catch (\Throwable) {
+                // Jangan menggagalkan penyimpanan website jika discovery sementara timeout
+            }
         }
 
         return redirect()->route('websites.index')->with('success', 'Target website berhasil ditambahkan.');
