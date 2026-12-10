@@ -121,7 +121,7 @@ Alpine.data('appShell', (config = {}) => ({
         const message = `Analisa otomatis selesai (${data.last_checked_wib}) — ${data.status_summary}.`;
         const type = data.has_problem ? 'error' : 'success';
 
-        if (!this.hasActiveOverlay()) {
+        if (!this.hasActiveOverlay() && !window.__ardataHoldReload) {
           try {
             window.sessionStorage.setItem(
               'ardata_auto_refresh_notice',
@@ -491,6 +491,7 @@ Alpine.data('websitePage', (config = {}) => ({
   scanningDefaceId: null,
 
   discoveredCounts: {},
+  urlPopupCache: {},
   urlPopupWebsite: null,
   urlPopupItems: [],
   urlPopupSitemaps: [],
@@ -681,16 +682,32 @@ Alpine.data('websitePage', (config = {}) => ({
     }
   },
 
+  syncBackgroundHoldFlag() {
+    window.__ardataHoldReload = Boolean(this.urlPopupWebsite !== null || this.urlPopupBatchChecking);
+  },
+
   async openUrlPopup(website) {
     if (!website?.id) return;
     this.confirmResetBatchModal = false;
     this.urlPopupWebsite = website;
+    this.syncBackgroundHoldFlag();
+
+    const cached = this.urlPopupCache[website.id];
+    if (cached && this.urlPopupFilterStatus === '' && this.urlPopupSearch.trim() === '') {
+      this.urlPopupItems = Array.isArray(cached.items) ? cached.items : [];
+      this.urlPopupSitemaps = Array.isArray(cached.sitemaps) ? cached.sitemaps : (Array.isArray(website.sitemap_urls) ? website.sitemap_urls : []);
+      this.urlPopupSummary = cached.summary || { total: 0, indexed: 0, indexable: 0, not_indexed_yet: 0, blocked_technical: 0, deindexed: 0, pending: 0 };
+      this.urlPopupLoading = false;
+      await this.fetchUrlPopupList(true);
+      return;
+    }
+
     this.urlPopupItems = [];
     this.urlPopupSitemaps = Array.isArray(website.sitemap_urls) ? website.sitemap_urls : [];
     this.urlPopupFilterStatus = '';
     this.urlPopupSearch = '';
     this.urlPopupSummary = { total: 0, indexed: 0, indexable: 0, not_indexed_yet: 0, blocked_technical: 0, deindexed: 0, pending: 0 };
-    await this.fetchUrlPopupList();
+    await this.fetchUrlPopupList(false);
   },
 
   closeUrlPopup() {
@@ -698,16 +715,19 @@ Alpine.data('websitePage', (config = {}) => ({
     this.urlPopupWebsite = null;
     this.urlPopupItems = [];
     this.urlPopupSitemaps = [];
+    this.syncBackgroundHoldFlag();
   },
 
   async setUrlPopupStatus(status) {
     this.urlPopupFilterStatus = status;
-    await this.fetchUrlPopupList();
+    await this.fetchUrlPopupList(false);
   },
 
-  async fetchUrlPopupList() {
+  async fetchUrlPopupList(silent = false) {
     if (!this.urlPopupWebsite?.list_url) return;
-    this.urlPopupLoading = true;
+    if (!silent) {
+      this.urlPopupLoading = true;
+    }
 
     try {
       const params = new URLSearchParams();
@@ -728,13 +748,22 @@ Alpine.data('websitePage', (config = {}) => ({
           this.urlPopupSummary = data.summary;
           this.discoveredCounts[this.urlPopupWebsite.id] = Number(data.summary.total ?? 0);
         }
+        if (!this.urlPopupFilterStatus && !this.urlPopupSearch.trim()) {
+          this.urlPopupCache[this.urlPopupWebsite.id] = {
+            items: this.urlPopupItems,
+            sitemaps: this.urlPopupSitemaps,
+            summary: this.urlPopupSummary,
+          };
+        }
       }
     } catch {
-      window.dispatchEvent(
-        new CustomEvent('notify', {
-          detail: { message: 'Gagal memuat daftar URL SEO dari server.', type: 'error' },
-        })
-      );
+      if (!silent) {
+        window.dispatchEvent(
+          new CustomEvent('notify', {
+            detail: { message: 'Gagal memuat daftar URL SEO dari server.', type: 'error' },
+          })
+        );
+      }
     } finally {
       this.urlPopupLoading = false;
     }
@@ -780,7 +809,7 @@ Alpine.data('websitePage', (config = {}) => ({
         })
       );
 
-      await this.fetchUrlPopupList();
+      await this.fetchUrlPopupList(true);
     } catch {
       window.dispatchEvent(
         new CustomEvent('notify', {
@@ -861,6 +890,8 @@ Alpine.data('websitePage', (config = {}) => ({
     }
     this.urlPopupBatchChecking = false;
     this.checkingSeoUrlId = null;
+    this.urlBatchWebsite = null;
+    this.syncBackgroundHoldFlag();
   },
 
   requestBatchCheckSeoUrls(forceAll = false) {
@@ -914,6 +945,7 @@ Alpine.data('websitePage', (config = {}) => ({
     this.urlPopupAbortController = controller;
     this.urlBatchWebsite = batchWebsite;
     this.urlPopupBatchChecking = true;
+    this.syncBackgroundHoldFlag();
     this.urlPopupBatchStopRequested = false;
     this.urlPopupBatchDone = 0;
     this.urlPopupBatchTotal = queue.length;
@@ -992,6 +1024,7 @@ Alpine.data('websitePage', (config = {}) => ({
         this.urlPopupBatchStopRequested = false;
         this.urlPopupAbortController = null;
         this.urlBatchWebsite = null;
+        this.syncBackgroundHoldFlag();
       }
 
       if (doneCount > 0) {

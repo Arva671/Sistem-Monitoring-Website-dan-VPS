@@ -1223,20 +1223,20 @@
                     </div>
 
                     <div class="seo-url-table-wrap">
-                        <template x-if="urlPopupLoading || urlPopupDiscovering">
+                        <template x-if="urlPopupLoading && urlPopupItems.length === 0">
                             <div class="seo-url-empty">
-                                <p x-text="urlPopupDiscovering ? 'Memindai artikel & halaman website (Smart Sitemap → WP REST API → Crawler)...' : 'Memuat daftar URL & status indexing...'">Memuat daftar URL &amp; status indexing...</p>
+                                <p>Memuat daftar URL &amp; status indexing...</p>
                             </div>
                         </template>
 
                         <template x-if="!urlPopupLoading && !urlPopupDiscovering && urlPopupItems.length === 0">
                             <div class="seo-url-empty">
                                 <strong>Belum ada URL pada filter ini</strong>
-                                <p>Klik tombol <strong>Scan Ulang URL</strong> di atas untuk menjalankan auto-discovery Post &amp; Page (Sitemap → WP REST API → Crawler).</p>
+                                <p>Klik tombol <strong>Reload &amp; Cek URL Baru</strong> di atas untuk mengekstrak URL dari sitemap website.</p>
                             </div>
                         </template>
 
-                        <template x-if="!urlPopupLoading && !urlPopupDiscovering && urlPopupItems.length > 0">
+                        <template x-if="urlPopupItems.length > 0">
                             <table class="seo-url-table">
                                 <thead>
                                     <tr>

@@ -8,6 +8,7 @@ use App\Models\Website;
 use App\Support\MonitorHttp;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Str;
 use Symfony\Component\HttpFoundation\Response as SymfonyResponse;
 use Throwable;
 
@@ -166,7 +167,7 @@ class WebsiteMonitorService
             'http_status' => $httpStatus,
             'login_status' => $loginStatus,
             'response_time_ms' => $responseTimeMs,
-            'summary' => $liveProbe['ai_summary'] ?? $this->buildMonitoringSummary($liveStatus, $loginStatus, $httpStatus, $responseTimeMs),
+            'summary' => Str::limit((string) ($liveProbe['ai_summary'] ?? $this->buildMonitoringSummary($liveStatus, $loginStatus, $httpStatus, $responseTimeMs)), 250),
             'details' => [
                 'url' => $website->url,
                 'content_status' => $contentStatus,
