@@ -1361,3 +1361,128 @@ Alpine.data('incidentCorrelationPanel', (initialState = {}, correlateUrl = '/das
 
 window.Alpine = Alpine;
 Alpine.start();
+
+/**
+ * Enable instant live-search (without pressing Enter) on all filter-bar search inputs
+ * across Websites, Error Logs, Notifications, and SEO & Live Indexing pages.
+ */
+function initLiveFilterSearch() {
+  const forms = Array.from(document.querySelectorAll('form.filter-bar'));
+
+  forms.forEach((form) => {
+    const searchInput = form.querySelector('input[type="search"][name="search"]');
+    if (!searchInput) return;
+
+    const container = form.parentElement;
+    const allPanels = Array.from(document.querySelectorAll('.table-panel'));
+    const targetPanel =
+      container?.querySelector(':scope > .table-panel') ||
+      form.nextElementSibling?.closest('.table-panel') ||
+      allPanels[0];
+
+    if (!targetPanel) return;
+
+    const panelIndex = allPanels.indexOf(targetPanel);
+    const sectionHeaderHeading = container?.querySelector(':scope > .section-header h2') || null;
+    const allHeadings = sectionHeaderHeading
+      ? Array.from(document.querySelectorAll('.section-header h2'))
+      : [];
+    const headingIndex = sectionHeaderHeading ? allHeadings.indexOf(sectionHeaderHeading) : -1;
+
+    let debounceTimer = null;
+    let activeController = null;
+    let lastRequestedUrl = null;
+
+    const buildRequestUrl = () => {
+      const actionUrl = new URL(form.getAttribute('action') || window.location.href, window.location.origin);
+      const params = new URLSearchParams();
+      const formData = new FormData(form);
+
+      for (const [key, value] of formData.entries()) {
+        const str = typeof value === 'string' ? value.trim() : '';
+        if (key === 'page') continue;
+        if (str !== '' || key === 'tab') {
+          params.set(key, str);
+        }
+      }
+
+      actionUrl.search = params.toString();
+      return actionUrl.toString();
+    };
+
+    const runLiveSearch = async () => {
+      const nextUrl = buildRequestUrl();
+      if (nextUrl === lastRequestedUrl) return;
+      lastRequestedUrl = nextUrl;
+
+      if (activeController) {
+        activeController.abort();
+      }
+      activeController = new AbortController();
+
+      targetPanel.style.transition = 'opacity 120ms ease';
+      targetPanel.style.opacity = '0.6';
+
+      try {
+        const response = await fetch(nextUrl, {
+          method: 'GET',
+          headers: { 'X-Requested-With': 'XMLHttpRequest' },
+          signal: activeController.signal,
+        });
+
+        if (!response.ok) {
+          throw new Error('HTTP ' + response.status);
+        }
+
+        const html = await response.text();
+        const doc = new DOMParser().parseFromString(html, 'text/html');
+        const nextPanels = Array.from(doc.querySelectorAll('.table-panel'));
+        const nextPanel = nextPanels[panelIndex] || nextPanels[0];
+
+        if (!nextPanel) {
+          form.submit();
+          return;
+        }
+
+        targetPanel.innerHTML = nextPanel.innerHTML;
+
+        if (sectionHeaderHeading && headingIndex >= 0) {
+          const nextHeadings = Array.from(doc.querySelectorAll('.section-header h2'));
+          if (nextHeadings[headingIndex]) {
+            sectionHeaderHeading.textContent = nextHeadings[headingIndex].textContent;
+          }
+        }
+
+        window.history.replaceState(null, '', nextUrl);
+      } catch (err) {
+        if (err?.name === 'AbortError') return;
+        lastRequestedUrl = null;
+        form.submit();
+      } finally {
+        targetPanel.style.opacity = '';
+      }
+    };
+
+    searchInput.addEventListener('input', () => {
+      clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(runLiveSearch, 200);
+    });
+
+    searchInput.addEventListener('search', () => {
+      clearTimeout(debounceTimer);
+      runLiveSearch();
+    });
+
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      clearTimeout(debounceTimer);
+      runLiveSearch();
+    });
+  });
+}
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', initLiveFilterSearch);
+} else {
+  initLiveFilterSearch();
+}

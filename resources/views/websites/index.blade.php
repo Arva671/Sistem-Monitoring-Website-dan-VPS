@@ -1122,7 +1122,8 @@
                             <input
                                 type="search"
                                 x-model="urlPopupSearch"
-                                @input.debounce.300ms="fetchUrlPopupList()"
+                                @input.debounce.200ms="fetchUrlPopupList()"
+                                @search="fetchUrlPopupList()"
                                 placeholder="Cari path URL (misal: /layanan, /artikel)..."
                                 aria-label="Cari path URL"
                             />
