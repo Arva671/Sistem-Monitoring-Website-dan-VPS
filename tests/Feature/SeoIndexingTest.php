@@ -250,7 +250,7 @@ class SeoIndexingTest extends TestCase
 
         Http::fake([
             'https://oauth2.googleapis.com/token' => Http::response(['access_token' => 'ya29.mock'], 200),
-            'https://searchconsole.googleapis.com/webmasters/v3/sites/*/searchAnalytics/query' => Http::response([
+            'https://*.googleapis.com/webmasters/v3/sites/*/searchAnalytics/query' => Http::response([
                 'rows' => [
                     ['keys' => ['2026-12-08'], 'clicks' => 42, 'impressions' => 500, 'ctr' => 0.084, 'position' => 6.2],
                 ],

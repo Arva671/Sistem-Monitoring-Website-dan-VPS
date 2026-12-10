@@ -780,7 +780,7 @@ class SeoTechnicalAuditService
         return null;
     }
 
-    protected function resolveRelativeUrl(string $baseUrl, string $location): string
+    public function resolveRelativeUrl(string $baseUrl, string $location): string
     {
         if (preg_match('#^https?://#i', $location) === 1) {
             return $location;

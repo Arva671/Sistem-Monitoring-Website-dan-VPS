@@ -17,6 +17,7 @@ use App\Services\CoreWebVitalsService;
 use App\Services\GoogleSearchConsoleService;
 use App\Services\IncidentService;
 use App\Services\SeoIndexingService;
+use App\Services\SeoUrlDiscoveryService;
 use App\Services\SerperSearchService;
 use App\Services\VpsMonitorService;
 use App\Services\WebsiteMonitorService;
@@ -30,6 +31,8 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class WebsiteController extends Controller
 {
+    protected SeoUrlDiscoveryService $seoUrlDiscoveryService;
+
     public function __construct(
         protected WebsiteMonitorService $websiteMonitorService,
         protected VpsMonitorService $vpsMonitorService,
@@ -37,8 +40,11 @@ class WebsiteController extends Controller
         protected SeoIndexingService $seoIndexingService,
         protected GoogleSearchConsoleService $gscService,
         protected SerperSearchService $serperService,
-        protected CoreWebVitalsService $cwvService
-    ) {}
+        protected CoreWebVitalsService $cwvService,
+        ?SeoUrlDiscoveryService $seoUrlDiscoveryService = null
+    ) {
+        $this->seoUrlDiscoveryService = $seoUrlDiscoveryService ?? app(SeoUrlDiscoveryService::class);
+    }
 
     public function index(Request $request): View
     {
@@ -283,7 +289,77 @@ class WebsiteController extends Controller
     {
         $checked = $this->websiteMonitorService->checkWebsite($website);
 
+        if (! app()->runningUnitTests() && $checked->check_category === 'live_and_indexing') {
+            $property = $this->ensureSeoPropertyForWebsite($checked);
+            if ($property->urls()->count() <= 1) {
+                $this->seoUrlDiscoveryService->discoverForWebsite($checked);
+            }
+        }
+
         return back()->with('success', 'Pengecekan website "'.$checked->name.'" selesai.');
+    }
+
+    public function discoverUrls(Request $request, Website $website): JsonResponse|RedirectResponse
+    {
+        $result = $this->seoUrlDiscoveryService->discoverForWebsite($website);
+
+        if ($request->expectsJson()) {
+            return response()->json($result, $result['ok'] ? 200 : 422);
+        }
+
+        return back()->with($result['ok'] ? 'success' : 'error', $result['message']);
+    }
+
+    public function listSeoUrls(Request $request, Website $website): JsonResponse
+    {
+        $property = $this->ensureSeoPropertyForWebsite($website);
+        $statusFilter = $request->string('status')->toString();
+        $search = trim($request->string('search')->toString());
+
+        $baseQuery = SeoUrl::query()->where('seo_property_id', $property->id);
+
+        $summary = [
+            'total' => (clone $baseQuery)->count(),
+            'indexed' => (clone $baseQuery)->where('index_status', 'indexed')->count(),
+            'indexable' => (clone $baseQuery)->where('index_status', 'indexable')->count(),
+            'not_indexed_yet' => (clone $baseQuery)->where('index_status', 'not_indexed_yet')->count(),
+            'blocked_technical' => (clone $baseQuery)->where('index_status', 'blocked_technical')->count(),
+            'deindexed' => (clone $baseQuery)->where('index_status', 'deindexed')->count(),
+            'pending' => (clone $baseQuery)->where('index_status', 'pending')->count(),
+        ];
+
+        $urls = (clone $baseQuery)
+            ->with('latestCheck')
+            ->when(
+                in_array($statusFilter, ['indexed', 'indexable', 'not_indexed_yet', 'blocked_technical', 'deindexed', 'pending'], true),
+                fn (Builder $q) => $q->where('index_status', $statusFilter)
+            )
+            ->when($search !== '', function (Builder $q) use ($search): void {
+                $term = '%'.$search.'%';
+                $q->where(function (Builder $sub) use ($term): void {
+                    $sub->whereLike('url', $term, caseSensitive: false)
+                        ->orWhereLike('blocking_reason', $term, caseSensitive: false)
+                        ->orWhereLike('coverage_state', $term, caseSensitive: false);
+                });
+            })
+            ->orderByRaw("CASE index_status WHEN 'deindexed' THEN 0 WHEN 'blocked_technical' THEN 1 WHEN 'not_indexed_yet' THEN 2 WHEN 'indexed' THEN 3 WHEN 'indexable' THEN 4 ELSE 5 END ASC")
+            ->orderBy('id')
+            ->limit(120)
+            ->get()
+            ->map(fn (SeoUrl $url): array => $this->formatSeoUrlItem($website, $url))
+            ->values()
+            ->all();
+
+        return response()->json([
+            'ok' => true,
+            'website' => [
+                'id' => $website->id,
+                'name' => $website->name,
+                'url' => $website->url,
+            ],
+            'summary' => $summary,
+            'urls' => $urls,
+        ]);
     }
 
     public function testGsc(Request $request, Website $website): JsonResponse|RedirectResponse
@@ -429,7 +505,7 @@ class WebsiteController extends Controller
         return back()->with('success', sprintf('%d URL tambahan berhasil disimpan untuk "%s".', $imported, $website->name));
     }
 
-    public function checkSeoUrl(Website $website, SeoUrl $seoUrl): RedirectResponse
+    public function checkSeoUrl(Request $request, Website $website, SeoUrl $seoUrl): JsonResponse|RedirectResponse
     {
         $property = $website->seoProperty;
         if (! $property || (int) $seoUrl->seo_property_id !== (int) $property->id) {
@@ -437,6 +513,29 @@ class WebsiteController extends Controller
         }
 
         $check = $this->seoIndexingService->checkUrl($seoUrl);
+        $freshUrl = $seoUrl->fresh(['latestCheck']);
+
+        if ($request->expectsJson()) {
+            $baseQuery = SeoUrl::query()->where('seo_property_id', $property->id);
+            $summary = [
+                'total' => (clone $baseQuery)->count(),
+                'indexed' => (clone $baseQuery)->where('index_status', 'indexed')->count(),
+                'indexable' => (clone $baseQuery)->where('index_status', 'indexable')->count(),
+                'not_indexed_yet' => (clone $baseQuery)->where('index_status', 'not_indexed_yet')->count(),
+                'blocked_technical' => (clone $baseQuery)->where('index_status', 'blocked_technical')->count(),
+                'deindexed' => (clone $baseQuery)->where('index_status', 'deindexed')->count(),
+                'pending' => (clone $baseQuery)->where('index_status', 'pending')->count(),
+            ];
+
+            $item = $this->formatSeoUrlItem($website, $freshUrl ?? $seoUrl);
+
+            return response()->json([
+                'ok' => true,
+                'item' => $item,
+                'summary' => $summary,
+                'message' => sprintf('Cek index selesai (%s — %s).', $item['path'], $item['status_label']),
+            ]);
+        }
 
         return back()->with(
             'success',
@@ -814,6 +913,78 @@ class WebsiteController extends Controller
                 'desktop' => $latestDesktopCwv,
                 'history' => $cwvHistory,
             ],
+        ];
+    }
+
+    /**
+     * Format a discovered/monitored SeoUrl row for lazy-loaded popup rendering.
+     *
+     * @return array<string, mixed>
+     */
+    protected function formatSeoUrlItem(Website $website, SeoUrl $seoUrl): array
+    {
+        $latestCheck = $seoUrl->latestCheck;
+        $parts = parse_url((string) $seoUrl->url);
+        $path = is_array($parts) && ! empty($parts['path']) ? $parts['path'] : '/';
+        if (is_array($parts) && ! empty($parts['query'])) {
+            $path .= '?'.$parts['query'];
+        }
+
+        $httpStatus = $seoUrl->http_status;
+        $isPrivateHttp = in_array($httpStatus, [401, 403], true);
+
+        [$statusLabel, $statusTone] = match ($seoUrl->index_status) {
+            'indexed' => ['Terindeks GSC', 'tone-ok'],
+            'indexable' => ['Indexable (Teknis OK)', 'tone-ok'],
+            'not_indexed_yet' => ['Belum Terindeks', 'tone-warn'],
+            'blocked_technical' => [$isPrivateHttp ? 'Web Pribadi (HTTP '.$httpStatus.')' : 'Diblokir Teknis / Pribadi', 'tone-danger'],
+            'deindexed' => ['De-indexed', 'tone-danger'],
+            default => ['Menunggu Cek', 'tone-neutral'],
+        };
+
+        $sourceLabel = match ($seoUrl->source) {
+            'sitemap' => 'Sitemap',
+            'wp_api' => 'WP REST API',
+            'crawler' => 'Crawler',
+            default => 'Manual',
+        };
+
+        $hints = [];
+        if ($isPrivateHttp) {
+            $hints[] = 'HTTP '.$httpStatus.' (Memerlukan Login / Dibatasi)';
+        } elseif ($httpStatus !== null && $httpStatus !== 200) {
+            $hints[] = 'HTTP '.$httpStatus;
+        }
+        if ($latestCheck?->has_noindex) {
+            $hints[] = 'Tag Noindex';
+        }
+        if ($latestCheck && $latestCheck->robots_allowed === false) {
+            $hints[] = 'robots.txt Disallow';
+        }
+        if (! empty($seoUrl->blocking_reason)) {
+            $hints[] = $seoUrl->blocking_reason;
+        } elseif ($seoUrl->index_status === 'indexable') {
+            $hints[] = 'Hubungkan GSC untuk status live Google';
+        } elseif (! empty($seoUrl->coverage_state)) {
+            $hints[] = $seoUrl->coverage_state;
+        }
+
+        return [
+            'id' => $seoUrl->id,
+            'url' => $seoUrl->url,
+            'path' => $path,
+            'source' => $seoUrl->source,
+            'source_label' => $sourceLabel,
+            'index_status' => $seoUrl->index_status,
+            'status_label' => $statusLabel,
+            'status_tone' => $statusTone,
+            'detail_hint' => count($hints) > 0 ? implode(' • ', array_slice(array_unique($hints), 0, 2)) : null,
+            'http_status' => $httpStatus,
+            'method_used' => $latestCheck?->method_used,
+            'formatted_last_checked' => $seoUrl->last_checked_at
+                ? MonitorFormat::drawerTimestamp($seoUrl->last_checked_at)
+                : 'Belum dicek',
+            'check_url' => route('websites.seo-urls.check', [$website->id, $seoUrl->id]),
         ];
     }
 }

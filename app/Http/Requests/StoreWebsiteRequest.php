@@ -101,7 +101,7 @@ class StoreWebsiteRequest extends FormRequest
                 },
             ],
             'sitemap_url' => ['nullable', 'url', 'max:255'],
-            'preferred_method' => ['nullable', 'string', Rule::in(['auto', 'gsc_api', 'serper'])],
+            'preferred_method' => ['nullable', 'string', Rule::in(['auto', 'gsc_api'])],
             'gsc_service_account_file' => ['nullable', 'file', 'max:512'],
             'gsc_service_account_json' => ['nullable', 'string', 'max:32768'],
             'clear_gsc_json' => ['sometimes', 'boolean'],

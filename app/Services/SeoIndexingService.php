@@ -183,8 +183,6 @@ class SeoIndexingService
 
         if ($methodUsed === 'gsc_api') {
             $gscResult = $this->gscService->inspectUrl($property, $seoUrl->url);
-        } elseif ($methodUsed === 'serper') {
-            $serpResult = $this->serperService->checkSiteIndex($seoUrl->url);
         }
 
         $decision = $this->evaluateIndexDiagnosis($seoUrl, $audit, $gscResult, $serpResult, $methodUsed);
@@ -379,7 +377,7 @@ class SeoIndexingService
             ? ($audit['noindex_source'] ? $audit['noindex_source'].' (noindex)' : 'noindex')
             : ($audit['has_nofollow'] ? 'index, nofollow' : 'index, follow');
 
-        // Use linked SEO Property (GSC API) or Serper/SerpApi indicative check when configured
+        // Use linked SEO Property (GSC URL Inspection API) when configured; otherwise fallback to Technical Audit
         $googleIndexStatus = $website->google_index_status ?: 'pending';
         $googleIndexedAt = $website->google_indexed_at;
         $wasPreviouslyIndexed = $website->google_index_status === 'indexed';
@@ -405,23 +403,10 @@ class SeoIndexingService
             } else {
                 $googleIndexStatus = 'error';
             }
-        } elseif ($this->serperService->isConfigured() && $audit['is_indexable']) {
-            $serpResult = $this->serperService->checkSiteIndex($website->url);
-            if ($serpResult['ok']) {
-                if ($serpResult['found']) {
-                    $googleIndexStatus = 'indexed';
-                    $googleIndexedAt = $googleIndexedAt ?? now();
-                } else {
-                    $googleIndexStatus = $wasPreviouslyIndexed ? 'deindexed' : 'not_indexed_yet';
-                    if ($googleIndexStatus === 'deindexed') {
-                        $issues[] = 'URL tidak lagi ditemukan pada Indikatif SERP (site:).';
-                    }
-                }
-            } else {
-                $googleIndexStatus = 'error';
-            }
-        } elseif (! $linkedProperty && ! $this->serperService->isConfigured()) {
-            $googleIndexStatus = 'unconfigured';
+        } elseif (! $audit['is_indexable']) {
+            $googleIndexStatus = 'blocked_technical';
+        } elseif (! $wasPreviouslyIndexed) {
+            $googleIndexStatus = 'indexable';
         }
 
         $updateData = [
@@ -769,10 +754,10 @@ class SeoIndexingService
             ];
         }
 
-        // Branch 4: Technical audit only (GSC / SERP not configured or skipped)
-        $fallbackStatus = $previousStatus === 'indexed' ? 'indexed' : 'pending';
+        // Branch 4: Technical audit only (GSC not configured or skipped) -> Indexable (Teknis OK)
+        $fallbackStatus = $previousStatus === 'indexed' ? 'indexed' : 'indexable';
 
-        $summary = 'Pra-audit teknis lulus (200 OK, bebas noindex/robots, canonical valid), namun verifikasi Live Indexing belum dijalankan karena kredensial GSC Service Account maupun SERPER_API_KEY/SERPAPI_KEY belum terkonfigurasi.';
+        $summary = 'Pra-audit teknis lulus (200 OK, bebas noindex/robots, canonical valid). Hubungkan GSC untuk status live Google.';
         if ($metadataSuffix !== '') {
             $summary .= ' '.$metadataSuffix;
         }
@@ -783,11 +768,11 @@ class SeoIndexingService
             'canonical_matches' => true,
             'canonical_url' => $canonicalUrl,
             'last_verdict' => $lastVerdict,
-            'coverage_state' => 'Menunggu Konfigurasi GSC API / SERP API',
+            'coverage_state' => 'Indexable (Teknis OK) — Hubungkan GSC untuk status live Google',
             'blocking_reason' => null,
             'last_crawl_time' => $lastCrawlTime,
             'diagnosis_summary' => $summary,
-            'recommended_action' => 'Tambahkan Google Search Console Service Account JSON pada properti ini (atau isi SERPER_API_KEY / SERPAPI_KEY di .env) untuk memverifikasi status live index.',
+            'recommended_action' => 'Opsional: hubungkan Google Search Console (GSC) Service Account JSON pada menu Edit Website untuk memantau status indeks resmi Google.',
         ];
     }
 
@@ -858,22 +843,8 @@ class SeoIndexingService
             return 'technical_only';
         }
 
-        $preferred = (string) ($property->preferred_method ?: 'auto');
-
-        if ($preferred === 'gsc_api') {
-            return 'gsc_api';
-        }
-
-        if ($preferred === 'serper') {
-            return 'serper';
-        }
-
         if ($property->hasGscCredentials() && $property->remainingDailyGscQuota() > 0) {
             return 'gsc_api';
-        }
-
-        if ($this->serperService->isConfigured()) {
-            return 'serper';
         }
 
         return 'technical_only';

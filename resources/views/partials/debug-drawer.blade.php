@@ -124,7 +124,7 @@
                     </div>
                     <div>
                         <span style="color: var(--muted); display: block;">Metode Verifikasi</span>
-                        <strong class="mono" x-text="{{ $logVar }}?.seo_detail?.method_used === 'gsc_api' ? 'GSC Resmi' : ({{ $logVar }}?.seo_detail?.method_used === 'serper' ? 'Indikatif SERP (site:)' : 'Pra-Audit Teknis')"></strong>
+                        <strong class="mono" x-text="{{ $logVar }}?.seo_detail?.method_used === 'gsc_api' ? 'GSC Resmi' : 'Audit Teknis'"></strong>
                     </div>
                     <div>
                         <span style="color: var(--muted); display: block;">HTTP &amp; Redirect</span>

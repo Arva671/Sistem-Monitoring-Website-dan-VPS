@@ -24,8 +24,7 @@ class SeoUrlResource extends JsonResource
 
         $methodLabel = match ($methodUsed) {
             'gsc_api' => 'GSC API (Resmi)',
-            'serper' => 'SERP Indikatif (site:)',
-            default => 'Audit Teknis Saja',
+            default => 'Audit Teknis',
         };
 
         $lastCrawlDisplay = $this->last_crawl_time
@@ -81,7 +80,8 @@ class SeoUrlResource extends JsonResource
     protected function resolveStatusMeta(string $status): array
     {
         return match ($status) {
-            'indexed' => ['label' => 'Terindeks', 'tone' => 'tone-ok'],
+            'indexed' => ['label' => 'Terindeks GSC', 'tone' => 'tone-ok'],
+            'indexable' => ['label' => 'Indexable (Teknis OK)', 'tone' => 'tone-ok'],
             'deindexed' => ['label' => 'De-indexed', 'tone' => 'tone-danger'],
             'blocked_technical' => ['label' => 'Diblokir Teknis', 'tone' => 'tone-warn'],
             'not_indexed_yet' => ['label' => 'Belum Terindeks', 'tone' => 'tone-neutral'],

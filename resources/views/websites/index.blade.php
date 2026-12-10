@@ -42,7 +42,7 @@
 @section('content')
     <div
         x-data="websitePage(@js($alpineConfig))"
-        @keydown.escape.window="closeModal(); closeDelete(); closeDebug();"
+        @keydown.escape.window="closeModal(); closeDelete(); closeUrlPopup(); closeDebug();"
         style="display: contents;"
     >
         <header class="page-header">
@@ -246,9 +246,8 @@
                                             $canonicalMismatch = ($website['canonical_status'] ?? '') === 'mismatch';
 
                                             [$idxLabel, $idxTone] = match ($seoIdxStatus) {
-                                                'indexed' => $seoMethod === 'serper'
-                                                    ? ['Indikatif SERP (site:)', 'tone-ok']
-                                                    : ['Terindeks (GSC Resmi)', 'tone-ok'],
+                                                'indexed' => ['Terindeks (GSC Resmi)', 'tone-ok'],
+                                                'indexable' => ['Indexable (Teknis OK)', 'tone-ok'],
                                                 'not_indexed_yet' => ['Belum Terindeks', 'tone-warn'],
                                                 'blocked_technical' => ['Diblokir Teknis', 'tone-danger'],
                                                 'deindexed' => ['De-indexed', 'tone-danger'],
@@ -256,7 +255,7 @@
                                                     ? ['Diblokir Teknis', 'tone-danger']
                                                     : ($website['login_status'] === 'success'
                                                         ? ['Indexable (Teknis OK)', 'tone-ok']
-                                                        : ['Menunggu Cek GSC/SERP', 'tone-neutral']),
+                                                        : ['Menunggu Cek', 'tone-neutral']),
                                             };
 
                                             $auditChips = [];
@@ -301,6 +300,29 @@
                                         @if(count($extraChips) > 0)
                                             <span class="cell-sub mono">{{ implode(' • ', $extraChips) }}</span>
                                         @endif
+
+                                        @php
+                                            $discoveredCount = (int) ($website['seo_urls_count'] ?? 0);
+                                        @endphp
+                                        <button
+                                            type="button"
+                                            class="seo-url-trigger"
+                                            @click="openUrlPopup(@js([
+                                                'id' => $website['id'],
+                                                'name' => $website['name'],
+                                                'url' => $website['url'],
+                                                'list_url' => route('websites.seo-urls.index', $website['id']),
+                                                'discover_url' => route('websites.discover-urls', $website['id']),
+                                            ]))"
+                                        >
+                                            <svg aria-hidden="true" class="icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                                <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
+                                                <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
+                                            </svg>
+                                            <span
+                                                x-text="(discoveredCounts[{{ $website['id'] }}] ?? {{ $discoveredCount }}) > 0 ? ((discoveredCounts[{{ $website['id'] }}] ?? {{ $discoveredCount }}) + ' URL ditemukan • Lihat daftar') : 'Scan URL • Lihat daftar'"
+                                            >{{ $discoveredCount > 0 ? ($discoveredCount.' URL ditemukan • Lihat daftar') : 'Scan URL • Lihat daftar' }}</span>
+                                        </button>
                                     @elseif($website['check_category'] !== 'live_and_system' || $website['login_status'] === 'na')
                                         <span class="badge tone-neutral">
                                             <span class="status-dot"></span>
@@ -851,9 +873,8 @@
                                                 :disabled="checkCategory !== 'live_and_indexing'"
                                                 x-model="preferredMethod"
                                             >
-                                                <option value="auto">Otomatis (GSC → SERP)</option>
+                                                <option value="auto">Otomatis (Audit Teknis + GSC API)</option>
                                                 <option value="gsc_api">Hanya GSC Resmi</option>
-                                                <option value="serper">Hanya SERP Indikatif</option>
                                             </select>
                                         </span>
                                     </label>
@@ -907,8 +928,8 @@
                             </div>
 
                             <div style="display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 11px; color: var(--muted);">
-                                <span class="badge {{ !empty($serpConfig['configured']) ? 'tone-ok' : 'tone-neutral' }}">
-                                    SERP Cadangan: {{ !empty($serpConfig['configured']) ? strtoupper($serpConfig['provider'] ?? 'serper') : 'Belum diisi' }}
+                                <span class="badge tone-ok">
+                                    Audit Teknis + GSC API
                                 </span>
                                 <span class="badge {{ !empty($serpConfig['pagespeed_configured']) ? 'tone-ok' : 'tone-neutral' }}">
                                     PageSpeed API: {{ !empty($serpConfig['pagespeed_configured']) ? 'Siap' : 'Isi PAGESPEED_API_KEY' }}
@@ -1030,6 +1051,176 @@
                         </button>
                     </footer>
                 </form>
+            </div>
+        </div>
+
+        {{-- Modal Popup Daftar URL & Status Indexing (Lazy-load AJAX) --}}
+        <div
+            class="modal-backdrop"
+            x-show="urlPopupWebsite !== null"
+            x-cloak
+            x-transition.opacity.duration.150ms
+            @click.self="closeUrlPopup()"
+        >
+            <div role="dialog" aria-modal="true" class="modal modal-wide seo-url-modal">
+                <header class="modal-header">
+                    <span class="feature-icon tone-accent">
+                        <svg aria-hidden="true" class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                            <circle cx="11" cy="11" r="7"></circle>
+                            <path d="m20 20-3.5-3.5"></path>
+                            <path d="M8.5 11.2 10.2 13l3.3-3.6"></path>
+                        </svg>
+                    </span>
+                    <div>
+                        <h2 x-text="'Daftar URL &amp; Status Indexing — ' + (urlPopupWebsite?.name || '')">Daftar URL &amp; Status Indexing</h2>
+                        <p class="mono" style="font-size: 11px;" x-text="urlPopupWebsite?.url || ''"></p>
+                    </div>
+                    <button
+                        type="button"
+                        class="icon-button"
+                        aria-label="Tutup popup URL"
+                        title="Tutup"
+                        @click="closeUrlPopup()"
+                    >
+                        <svg aria-hidden="true" class="icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="m6 6 12 12M18 6 6 18"></path>
+                        </svg>
+                    </button>
+                </header>
+
+                <div class="modal-body seo-url-modal-body">
+                    <div class="seo-url-summary-strip">
+                        <button type="button" class="seo-sum-pill" :class="urlPopupFilterStatus === '' ? 'is-active' : ''" @click="setUrlPopupStatus('')">
+                            Total Artikel/URL <strong class="mono" x-text="urlPopupSummary.total">0</strong>
+                        </button>
+                        <button type="button" class="seo-sum-pill tone-ok" :class="urlPopupFilterStatus === 'indexed' ? 'is-active' : ''" @click="setUrlPopupStatus('indexed')">
+                            Terindeks GSC <strong class="mono" x-text="urlPopupSummary.indexed">0</strong>
+                        </button>
+                        <button type="button" class="seo-sum-pill tone-ok" :class="urlPopupFilterStatus === 'indexable' ? 'is-active' : ''" @click="setUrlPopupStatus('indexable')">
+                            Indexable OK <strong class="mono" x-text="urlPopupSummary.indexable">0</strong>
+                        </button>
+                        <button type="button" class="seo-sum-pill tone-warn" :class="urlPopupFilterStatus === 'not_indexed_yet' ? 'is-active' : ''" @click="setUrlPopupStatus('not_indexed_yet')">
+                            Belum Terindeks <strong class="mono" x-text="urlPopupSummary.not_indexed_yet">0</strong>
+                        </button>
+                        <button type="button" class="seo-sum-pill tone-danger" :class="urlPopupFilterStatus === 'blocked_technical' ? 'is-active' : ''" @click="setUrlPopupStatus('blocked_technical')">
+                            Diblokir / Pribadi <strong class="mono" x-text="urlPopupSummary.blocked_technical">0</strong>
+                        </button>
+                        <button type="button" class="seo-sum-pill tone-danger" :class="urlPopupFilterStatus === 'deindexed' ? 'is-active' : ''" @click="setUrlPopupStatus('deindexed')">
+                            De-indexed <strong class="mono" x-text="urlPopupSummary.deindexed">0</strong>
+                        </button>
+                        <button type="button" class="seo-sum-pill" :class="urlPopupFilterStatus === 'pending' ? 'is-active' : ''" @click="setUrlPopupStatus('pending')">
+                            Menunggu Cek <strong class="mono" x-text="urlPopupSummary.pending">0</strong>
+                        </button>
+                    </div>
+
+                    <div class="seo-url-toolbar">
+                        <label class="search seo-url-search">
+                            <svg aria-hidden="true" class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                                <circle cx="10.5" cy="10.5" r="5.8"></circle>
+                                <path d="m15 15 4.5 4.5"></path>
+                            </svg>
+                            <input
+                                type="search"
+                                x-model="urlPopupSearch"
+                                @input.debounce.300ms="fetchUrlPopupList()"
+                                placeholder="Cari path URL (misal: /layanan, /artikel)..."
+                                aria-label="Cari path URL"
+                            />
+                        </label>
+
+                        <span class="select-wrap">
+                            <select
+                                x-model="urlPopupFilterStatus"
+                                @change="fetchUrlPopupList()"
+                                aria-label="Filter status indexing URL"
+                            >
+                                <option value="">Semua Status</option>
+                                <option value="indexed">Terindeks GSC</option>
+                                <option value="indexable">Indexable (Teknis OK)</option>
+                                <option value="not_indexed_yet">Belum Terindeks</option>
+                                <option value="blocked_technical">Diblokir Teknis / Web Pribadi</option>
+                                <option value="deindexed">De-indexed</option>
+                                <option value="pending">Menunggu Cek</option>
+                            </select>
+                            <svg aria-hidden="true" class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="m6.5 9 5.5 5.5L17.5 9"></path>
+                            </svg>
+                        </span>
+
+                        @if(!auth()->check() || auth()->user()->isAdmin())
+                            <button
+                                type="button"
+                                class="button button-primary"
+                                :disabled="urlPopupDiscovering || urlPopupLoading"
+                                @click="discoverPopupUrls()"
+                            >
+                                <svg aria-hidden="true" class="icon" :class="urlPopupDiscovering ? 'spin-icon' : ''" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+                                    <path d="M19.5 10A7.7 7.7 0 0 0 6 6.5L4 9m0 0V4m0 5h5m-4.5 5A7.7 7.7 0 0 0 18 17.5l2-2.5m0 0v5m0-5h-5"></path>
+                                </svg>
+                                <span x-text="urlPopupDiscovering ? 'Memindai URL...' : 'Scan Ulang URL'">Scan Ulang URL</span>
+                            </button>
+                        @endif
+                    </div>
+
+                    <div class="seo-url-table-wrap">
+                        <template x-if="urlPopupLoading || urlPopupDiscovering">
+                            <div class="seo-url-empty">
+                                <p x-text="urlPopupDiscovering ? 'Memindai artikel & halaman website (Smart Sitemap → WP REST API → Crawler)...' : 'Memuat daftar URL & status indexing...'">Memuat daftar URL &amp; status indexing...</p>
+                            </div>
+                        </template>
+
+                        <template x-if="!urlPopupLoading && !urlPopupDiscovering && urlPopupItems.length === 0">
+                            <div class="seo-url-empty">
+                                <strong>Belum ada URL pada filter ini</strong>
+                                <p>Klik tombol <strong>Scan Ulang URL</strong> di atas untuk menjalankan auto-discovery Post &amp; Page (Sitemap → WP REST API → Crawler).</p>
+                            </div>
+                        </template>
+
+                        <template x-if="!urlPopupLoading && !urlPopupDiscovering && urlPopupItems.length > 0">
+                            <table class="seo-url-table">
+                                <thead>
+                                    <tr>
+                                        <th>Path / URL</th>
+                                        <th>Status Indexing</th>
+                                        <th>Terakhir Cek</th>
+                                        <th style="width: 112px; text-align: right;">Aksi</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <template x-for="item in urlPopupItems" :key="item.id">
+                                        <tr>
+                                            <td>
+                                                <a :href="item.url" target="_blank" rel="noopener noreferrer" class="seo-url-path mono" x-text="item.path"></a>
+                                                <div class="seo-url-meta">
+                                                    <span class="badge tone-neutral" x-text="item.source_label"></span>
+                                                    <span class="mono" x-show="item.http_status" x-text="'HTTP ' + item.http_status"></span>
+                                                </div>
+                                            </td>
+                                            <td>
+                                                <span class="badge" :class="item.status_tone">
+                                                    <span class="status-dot"></span>
+                                                    <span x-text="item.status_label"></span>
+                                                </span>
+                                                <span class="cell-sub" x-show="item.detail_hint" x-text="item.detail_hint"></span>
+                                            </td>
+                                            <td class="mono" style="font-size: 11px; white-space: nowrap;" x-text="item.formatted_last_checked"></td>
+                                            <td style="text-align: right;">
+                                                <button
+                                                    type="button"
+                                                    class="button button-outline seo-btn-sm"
+                                                    :disabled="checkingSeoUrlId === item.id || urlPopupDiscovering"
+                                                    @click="checkSingleSeoUrl(item)"
+                                                >
+                                                    <span x-text="checkingSeoUrlId === item.id ? 'Mengecek...' : 'Cek Index'">Cek Index</span>
+                                                </button>
+                                            </td>
+                                        </tr>
+                                    </template>
+                                </tbody>
+                            </table>
+                        </template>
+                    </div>
+                </div>
             </div>
         </div>
 

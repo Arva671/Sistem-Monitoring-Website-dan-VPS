@@ -490,6 +490,16 @@ Alpine.data('websitePage', (config = {}) => ({
   isRechecking: false,
   scanningDefaceId: null,
 
+  discoveredCounts: {},
+  urlPopupWebsite: null,
+  urlPopupItems: [],
+  urlPopupSummary: { total: 0, indexed: 0, indexable: 0, not_indexed_yet: 0, blocked_technical: 0, deindexed: 0, pending: 0 },
+  urlPopupFilterStatus: '',
+  urlPopupSearch: '',
+  urlPopupLoading: false,
+  urlPopupDiscovering: false,
+  checkingSeoUrlId: null,
+
   get formAction() {
     return this.isEdit && this.editId
       ? `${this.storeUrl}/${this.editId}`
@@ -536,7 +546,7 @@ Alpine.data('websitePage', (config = {}) => ({
     this.hasDummyPassword = Boolean(website.has_dummy_password);
     this.gscSiteUrl = website.gsc_site_url || '';
     this.sitemapUrl = website.sitemap_url || '';
-    this.preferredMethod = website.preferred_method || 'auto';
+    this.preferredMethod = website.preferred_method === 'gsc_api' ? 'gsc_api' : 'auto';
     this.hasGscCredentials = Boolean(website.has_gsc_credentials);
     this.gscClientEmail = website.gsc_client_email || '';
     this.gscServiceAccountJson = '';
@@ -661,6 +671,165 @@ Alpine.data('websitePage', (config = {}) => ({
       );
     } finally {
       this.scanningDefaceId = null;
+    }
+  },
+
+  async openUrlPopup(website) {
+    if (!website?.id) return;
+    this.urlPopupWebsite = website;
+    this.urlPopupItems = [];
+    this.urlPopupFilterStatus = '';
+    this.urlPopupSearch = '';
+    this.urlPopupSummary = { total: 0, indexed: 0, indexable: 0, not_indexed_yet: 0, blocked_technical: 0, deindexed: 0, pending: 0 };
+    await this.fetchUrlPopupList();
+
+    if (Number(this.urlPopupSummary?.total || 0) <= 1 && this.urlPopupWebsite?.id === website.id) {
+      await this.discoverPopupUrls();
+    }
+  },
+
+  closeUrlPopup() {
+    this.urlPopupWebsite = null;
+    this.urlPopupItems = [];
+    this.checkingSeoUrlId = null;
+  },
+
+  async setUrlPopupStatus(status) {
+    this.urlPopupFilterStatus = status;
+    await this.fetchUrlPopupList();
+  },
+
+  async fetchUrlPopupList() {
+    if (!this.urlPopupWebsite?.list_url) return;
+    this.urlPopupLoading = true;
+
+    try {
+      const params = new URLSearchParams();
+      if (this.urlPopupFilterStatus) params.set('status', this.urlPopupFilterStatus);
+      if (this.urlPopupSearch.trim()) params.set('search', this.urlPopupSearch.trim());
+
+      const qs = params.toString();
+      const targetUrl = qs ? `${this.urlPopupWebsite.list_url}?${qs}` : this.urlPopupWebsite.list_url;
+      const response = await fetch(targetUrl, { headers: { Accept: 'application/json' } });
+      const data = await response.json().catch(() => ({}));
+
+      if (response.ok && data.ok) {
+        this.urlPopupItems = Array.isArray(data.urls) ? data.urls : [];
+        if (data.summary) {
+          this.urlPopupSummary = data.summary;
+          this.discoveredCounts[this.urlPopupWebsite.id] = Number(data.summary.total ?? 0);
+        }
+      }
+    } catch {
+      window.dispatchEvent(
+        new CustomEvent('notify', {
+          detail: { message: 'Gagal memuat daftar URL SEO dari server.', type: 'error' },
+        })
+      );
+    } finally {
+      this.urlPopupLoading = false;
+    }
+  },
+
+  async discoverPopupUrls() {
+    if (!this.urlPopupWebsite?.discover_url || this.urlPopupDiscovering) return;
+    this.urlPopupDiscovering = true;
+
+    const csrfToken = document
+      .querySelector('meta[name="csrf-token"]')
+      ?.getAttribute('content');
+
+    try {
+      const response = await fetch(this.urlPopupWebsite.discover_url, {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+          ...(csrfToken ? { 'X-CSRF-TOKEN': csrfToken } : {}),
+        },
+        body: JSON.stringify({}),
+      });
+
+      const data = await response.json().catch(() => ({}));
+      const ok = response.ok && Boolean(data.ok);
+
+      if (ok && typeof data.total_urls === 'number') {
+        this.discoveredCounts[this.urlPopupWebsite.id] = data.total_urls;
+      }
+
+      window.dispatchEvent(
+        new CustomEvent('notify', {
+          detail: {
+            message:
+              data.message ||
+              (ok ? 'Auto-Discovery URL selesai.' : 'Gagal memindai URL website.'),
+            type: ok ? 'success' : 'error',
+          },
+        })
+      );
+
+      await this.fetchUrlPopupList();
+    } catch {
+      window.dispatchEvent(
+        new CustomEvent('notify', {
+          detail: { message: 'Gagal menghubungi server untuk Auto-Discovery URL.', type: 'error' },
+        })
+      );
+    } finally {
+      this.urlPopupDiscovering = false;
+    }
+  },
+
+  async checkSingleSeoUrl(item) {
+    if (!item?.check_url || this.checkingSeoUrlId) return;
+    this.checkingSeoUrlId = item.id;
+
+    const csrfToken = document
+      .querySelector('meta[name="csrf-token"]')
+      ?.getAttribute('content');
+
+    try {
+      const response = await fetch(item.check_url, {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+          ...(csrfToken ? { 'X-CSRF-TOKEN': csrfToken } : {}),
+        },
+        body: JSON.stringify({}),
+      });
+
+      const data = await response.json().catch(() => ({}));
+      const ok = response.ok && Boolean(data.ok);
+
+      if (ok && data.item) {
+        const idx = this.urlPopupItems.findIndex((row) => row.id === item.id);
+        if (idx !== -1) {
+          this.urlPopupItems.splice(idx, 1, data.item);
+        }
+        if (data.summary) {
+          this.urlPopupSummary = data.summary;
+        }
+      }
+
+      window.dispatchEvent(
+        new CustomEvent('notify', {
+          detail: {
+            message:
+              data.message ||
+              (ok ? 'Cek index URL selesai.' : 'Gagal mengecek status index URL.'),
+            type: ok ? 'success' : 'error',
+          },
+        })
+      );
+    } catch {
+      window.dispatchEvent(
+        new CustomEvent('notify', {
+          detail: { message: 'Gagal menghubungi server saat mengecek URL.', type: 'error' },
+        })
+      );
+    } finally {
+      this.checkingSeoUrlId = null;
     }
   },
 }));

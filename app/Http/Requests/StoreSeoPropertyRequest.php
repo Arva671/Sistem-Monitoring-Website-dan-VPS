@@ -73,7 +73,7 @@ class StoreSeoPropertyRequest extends FormRequest
                 },
             ],
             'sitemap_url' => ['nullable', 'url', 'max:255'],
-            'preferred_method' => ['required', 'string', Rule::in(['auto', 'gsc_api', 'serper'])],
+            'preferred_method' => ['required', 'string', Rule::in(['auto', 'gsc_api'])],
             'gsc_service_account_json' => [
                 'nullable',
                 'string',
