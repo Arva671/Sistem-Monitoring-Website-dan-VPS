@@ -694,13 +694,17 @@ class WebsiteController extends Controller
 
         $rawWebsiteUrl = trim((string) $website->url);
         $contentHomeUrl = MonitorHttp::deriveContentHomepageUrl($rawWebsiteUrl);
+        $newBaseUrl = rtrim($contentHomeUrl, '/');
+        $baseUrlChanged = $existing && rtrim((string) $existing->base_url, '/') !== $newBaseUrl;
         $inferredSitemap = MonitorHttp::isXmlSitemapUrl($rawWebsiteUrl) ? $rawWebsiteUrl : null;
-        $resolvedSitemapUrl = $validated['sitemap_url'] ?? $existing?->sitemap_url ?? $inferredSitemap;
+        $resolvedSitemapUrl = $baseUrlChanged
+            ? $inferredSitemap
+            : ($validated['sitemap_url'] ?? $existing?->sitemap_url ?? $inferredSitemap);
 
         $propertyData = [
             'website_id' => $website->id,
             'name' => $website->name,
-            'base_url' => rtrim($contentHomeUrl, '/'),
+            'base_url' => $newBaseUrl,
             'gsc_site_url' => $validated['gsc_site_url'] ?? $existing?->gsc_site_url,
             'sitemap_url' => $resolvedSitemapUrl,
             'preferred_method' => $validated['preferred_method'] ?? $existing?->preferred_method ?? 'auto',
@@ -708,6 +712,10 @@ class WebsiteController extends Controller
             'monitor_cwv' => $request->has('monitor_cwv') ? $request->boolean('monitor_cwv') : (bool) ($existing?->monitor_cwv ?? false),
             'check_interval_minutes' => max(60, (int) $website->check_interval_minutes),
         ];
+
+        if ($baseUrlChanged) {
+            $propertyData['sitemap_urls'] = $inferredSitemap ? [$inferredSitemap] : null;
+        }
 
         if ($clearJson) {
             $propertyData['gsc_service_account_json'] = null;
