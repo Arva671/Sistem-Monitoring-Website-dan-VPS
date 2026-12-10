@@ -1193,61 +1193,6 @@
                         </template>
                     </div>
 
-                    <div
-                        class="modal-overlay"
-                        style="z-index: 80;"
-                        x-show="confirmResetBatchModal"
-                        x-cloak
-                        x-transition.opacity.duration.150ms
-                        role="alertdialog"
-                        aria-modal="true"
-                        aria-labelledby="reset-batch-modal-title"
-                        @click.self="confirmResetBatchModal = false"
-                        @keydown.escape.window="if (confirmResetBatchModal) confirmResetBatchModal = false"
-                    >
-                        <div class="modal-card" style="max-width: 440px;">
-                            <header class="modal-header">
-                                <div class="modal-title-group">
-                                    <h2 id="reset-batch-modal-title" style="color: #9a3412;">Konfirmasi Reset Cek URL</h2>
-                                    <p>Ngulang pengecekan dari No. 1 (Awal)?</p>
-                                </div>
-                                <button
-                                    type="button"
-                                    class="icon-button"
-                                    aria-label="Tutup konfirmasi"
-                                    @click="confirmResetBatchModal = false"
-                                >
-                                    <svg aria-hidden="true" class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-                                        <path d="m6 6 12 12M18 6 6 18"></path>
-                                    </svg>
-                                </button>
-                            </header>
-
-                            <div class="modal-body" style="padding: 16px 20px;">
-                                <p style="margin: 0; font-size: 13.5px; color: var(--ink-muted); line-height: 1.55;">
-                                    Semua <strong style="color: var(--ink);" x-text="Number(urlPopupSummary.total || 0)"></strong> URL akan dicek ulang dari awal (nomor 1). Progres pengecekan sebelumnya akan di-reset.
-                                </p>
-                            </div>
-
-                            <footer class="modal-footer" style="display: flex; justify-content: flex-end; gap: 8px; padding: 12px 20px; border-top: 1px solid var(--line);">
-                                <button
-                                    type="button"
-                                    class="button button-ghost"
-                                    @click="confirmResetBatchModal = false"
-                                >
-                                    Batal
-                                </button>
-                                <button
-                                    type="button"
-                                    class="button button-primary"
-                                    @click="confirmResetAndStartBatch()"
-                                >
-                                    Ya, Reset &amp; Mulai dari Awal
-                                </button>
-                            </footer>
-                        </div>
-                    </div>
-
                     <div class="seo-url-table-wrap">
                         <template x-if="urlPopupLoading && urlPopupItems.length === 0">
                             <div class="seo-url-empty">
@@ -1307,6 +1252,61 @@
                         </template>
                     </div>
                 </div>
+            </div>
+        </div>
+
+        {{-- Modal Popup Konfirmasi Reset & Cek Ulang dari Awal --}}
+        <div
+            x-show="confirmResetBatchModal"
+            x-cloak
+            x-transition.opacity.duration.150ms
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="reset-batch-modal-title"
+            @click.self="confirmResetBatchModal = false"
+            @keydown.escape.window="if (confirmResetBatchModal) confirmResetBatchModal = false"
+            style="position: fixed; inset: 0; z-index: 95; display: flex; align-items: center; justify-content: center; background: rgba(15, 23, 42, 0.55); backdrop-filter: blur(2px); padding: 16px;"
+        >
+            <div style="width: 100%; max-width: 440px; background: #ffffff; border-radius: 14px; border: 1px solid var(--line); box-shadow: 0 24px 60px rgba(15, 23, 42, 0.28); overflow: hidden;">
+                <header style="display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 18px 20px 14px; border-bottom: 1px solid var(--line);">
+                    <div>
+                        <h2 id="reset-batch-modal-title" style="margin: 0; font-size: 16px; font-weight: 700; color: #9a3412;">Konfirmasi Reset Cek URL</h2>
+                        <p style="margin: 4px 0 0; font-size: 12.5px; color: var(--ink-muted);">Ngulang pengecekan dari No. 1 (Awal)?</p>
+                    </div>
+                    <button
+                        type="button"
+                        class="icon-button"
+                        aria-label="Tutup konfirmasi"
+                        @click="confirmResetBatchModal = false"
+                    >
+                        <svg aria-hidden="true" class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="m6 6 12 12M18 6 6 18"></path>
+                        </svg>
+                    </button>
+                </header>
+
+                <div style="padding: 16px 20px;">
+                    <p style="margin: 0; font-size: 13.5px; color: var(--ink-muted); line-height: 1.55;">
+                        Semua <strong style="color: var(--ink);" x-text="Number(urlPopupSummary.total || 0)"></strong> URL akan dicek ulang dari awal (nomor 1). Progres pengecekan sebelumnya akan di-reset.
+                    </p>
+                </div>
+
+                <footer style="display: flex; justify-content: flex-end; gap: 8px; padding: 12px 20px 16px; background: #f8fafc; border-top: 1px solid var(--line);">
+                    <button
+                        type="button"
+                        class="button button-ghost"
+                        @click="confirmResetBatchModal = false"
+                    >
+                        Batal
+                    </button>
+                    <button
+                        type="button"
+                        class="button button-primary"
+                        @click="confirmResetAndStartBatch()"
+                    >
+                        Ya, Reset &amp; Mulai dari Awal
+                    </button>
+                </footer>
             </div>
         </div>
 
