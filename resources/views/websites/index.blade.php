@@ -1127,7 +1127,7 @@
                             <button
                                 type="button"
                                 class="button button-outline"
-                                x-show="!urlPopupBatchChecking"
+                                x-show="!isCurrentPopupBatchChecking"
                                 :disabled="urlPopupDiscovering || urlPopupLoading || Number(urlPopupSummary.total || 0) === 0"
                                 @click="requestBatchCheckSeoUrls(Number(urlPopupSummary.pending || 0) === 0)"
                             >
@@ -1143,7 +1143,7 @@
                             <button
                                 type="button"
                                 class="button button-outline"
-                                x-show="!urlPopupBatchChecking && Number(urlPopupSummary.pending || 0) > 0 && Number(urlPopupSummary.total || 0) > Number(urlPopupSummary.pending || 0)"
+                                x-show="!isCurrentPopupBatchChecking && Number(urlPopupSummary.pending || 0) > 0 && Number(urlPopupSummary.total || 0) > Number(urlPopupSummary.pending || 0)"
                                 x-cloak
                                 :disabled="urlPopupDiscovering || urlPopupLoading"
                                 @click="requestBatchCheckSeoUrls(true)"
@@ -1156,7 +1156,7 @@
                             <button
                                 type="button"
                                 class="button button-outline"
-                                x-show="urlPopupBatchChecking"
+                                x-show="isCurrentPopupBatchChecking"
                                 x-cloak
                                 style="border-color: var(--danger); color: var(--danger);"
                                 @click="stopBatchCheckSeoUrls()"
@@ -1170,7 +1170,7 @@
                             <button
                                 type="button"
                                 class="button button-primary"
-                                :disabled="urlPopupDiscovering || urlPopupLoading || urlPopupBatchChecking"
+                                :disabled="urlPopupDiscovering || urlPopupLoading || isCurrentPopupBatchChecking"
                                 @click="discoverPopupUrls()"
                                 title="Reload sitemap tersimpan & cek apakah ada ketambahan URL baru"
                             >
