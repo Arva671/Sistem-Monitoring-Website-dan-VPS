@@ -199,8 +199,14 @@
                                 <td>
                                     @if(!empty($website['tech_stack']))
                                         {{ $website['tech_stack'] }}
+                                    @elseif(($website['live_status'] ?? '') === 'redirect')
+                                        <span class="badge tone-neutral" title="Tech stack tidak dapat dideteksi karena website mengalami redirect">Tidak Terdeteksi</span>
+                                    @elseif(($website['live_status'] ?? '') === 'down')
+                                        <span class="badge tone-neutral" title="Tech stack tidak dapat dideteksi karena website sedang down">Tidak Terdeteksi</span>
+                                    @elseif(($website['live_status'] ?? '') === 'online')
+                                        <span class="badge tone-neutral">Custom / Lainnya</span>
                                     @else
-                                        <span class="badge tone-neutral">Auto-Detect</span>
+                                        <span class="badge tone-neutral">Menunggu Cek</span>
                                     @endif
                                 </td>
                                 <td>
