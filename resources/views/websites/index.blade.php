@@ -442,25 +442,6 @@
                                             </form>
                                         @endif
 
-                                        @if($website['check_category'] === 'live_and_indexing' && !empty($website['sitemap_url']))
-                                            <form method="POST" action="{{ route('websites.sync-sitemap', $website['id']) }}">
-                                                @csrf
-                                                <button
-                                                    type="submit"
-                                                    class="icon-button"
-                                                    title="Sync Sitemap XML ({{ $website['seo_urls_count'] ?? 0 }} URL)"
-                                                    aria-label="Sync Sitemap XML"
-                                                >
-                                                    <svg aria-hidden="true" class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-                                                        <rect x="9" y="3" width="6" height="4" rx="1"></rect>
-                                                        <rect x="3" y="17" width="6" height="4" rx="1"></rect>
-                                                        <rect x="15" y="17" width="6" height="4" rx="1"></rect>
-                                                        <path d="M12 7v5m-6 5v-2.5A2.5 2.5 0 0 1 8.5 12h7a2.5 2.5 0 0 1 2.5 2.5V17"></path>
-                                                    </svg>
-                                                </button>
-                                            </form>
-                                        @endif
-
                                         <button
                                             type="button"
                                             class="icon-button"
