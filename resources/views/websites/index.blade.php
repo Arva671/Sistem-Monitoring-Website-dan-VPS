@@ -1158,8 +1158,36 @@
                         @if(!auth()->check() || auth()->user()->isAdmin())
                             <button
                                 type="button"
+                                class="button button-outline"
+                                x-show="!urlPopupBatchChecking"
+                                :disabled="urlPopupDiscovering || urlPopupLoading || urlPopupItems.length === 0"
+                                @click="checkAllPopupSeoUrls()"
+                            >
+                                <svg aria-hidden="true" class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+                                    <path d="m9 12 2 2 4-4"></path>
+                                    <circle cx="12" cy="12" r="9"></circle>
+                                </svg>
+                                <span>Cek Index Semua</span>
+                            </button>
+
+                            <button
+                                type="button"
+                                class="button button-outline"
+                                x-show="urlPopupBatchChecking"
+                                x-cloak
+                                style="border-color: var(--danger); color: var(--danger);"
+                                @click="stopBatchCheckSeoUrls()"
+                            >
+                                <svg aria-hidden="true" class="icon spin-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+                                    <path d="M19.5 10A7.7 7.7 0 0 0 6 6.5L4 9m0 0V4m0 5h5m-4.5 5A7.7 7.7 0 0 0 18 17.5l2-2.5m0 0v5m0-5h-5"></path>
+                                </svg>
+                                <span x-text="'Cek (' + urlPopupBatchDone + '/' + urlPopupBatchTotal + ') • Stop'"></span>
+                            </button>
+
+                            <button
+                                type="button"
                                 class="button button-primary"
-                                :disabled="urlPopupDiscovering || urlPopupLoading"
+                                :disabled="urlPopupDiscovering || urlPopupLoading || urlPopupBatchChecking"
                                 @click="discoverPopupUrls()"
                             >
                                 <svg aria-hidden="true" class="icon" :class="urlPopupDiscovering ? 'spin-icon' : ''" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">

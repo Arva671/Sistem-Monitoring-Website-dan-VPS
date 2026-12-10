@@ -420,8 +420,8 @@ class SeoUrlDiscoveryService
         $visited[$sitemapUrl] = true;
 
         try {
-            $response = Http::timeout(5)
-                ->connectTimeout(3)
+            $response = Http::timeout(8)
+                ->connectTimeout(5)
                 ->withoutVerifying()
                 ->withHeaders(['User-Agent' => 'ArdataSeoMonitor/1.0 (+Smart Sitemap Discovery)'])
                 ->get($sitemapUrl);
@@ -470,8 +470,8 @@ class SeoUrlDiscoveryService
     protected function fetchRobotsSitemapDirectives(string $origin): array
     {
         try {
-            $response = Http::timeout(4)
-                ->connectTimeout(3)
+            $response = Http::timeout(6)
+                ->connectTimeout(4)
                 ->withoutVerifying()
                 ->withHeaders(['User-Agent' => 'ArdataSeoMonitor/1.0'])
                 ->get($origin.'/robots.txt');

@@ -499,6 +499,10 @@ Alpine.data('websitePage', (config = {}) => ({
   urlPopupLoading: false,
   urlPopupDiscovering: false,
   checkingSeoUrlId: null,
+  urlPopupBatchChecking: false,
+  urlPopupBatchStopRequested: false,
+  urlPopupBatchDone: 0,
+  urlPopupBatchTotal: 0,
 
   get formAction() {
     return this.isEdit && this.editId
@@ -689,6 +693,8 @@ Alpine.data('websitePage', (config = {}) => ({
   },
 
   closeUrlPopup() {
+    this.urlPopupBatchStopRequested = true;
+    this.urlPopupBatchChecking = false;
     this.urlPopupWebsite = null;
     this.urlPopupItems = [];
     this.checkingSeoUrlId = null;
@@ -781,7 +787,7 @@ Alpine.data('websitePage', (config = {}) => ({
   },
 
   async checkSingleSeoUrl(item) {
-    if (!item?.check_url || this.checkingSeoUrlId) return;
+    if (!item?.check_url || this.checkingSeoUrlId || this.urlPopupBatchChecking) return;
     this.checkingSeoUrlId = item.id;
 
     const csrfToken = document
@@ -830,6 +836,93 @@ Alpine.data('websitePage', (config = {}) => ({
       );
     } finally {
       this.checkingSeoUrlId = null;
+    }
+  },
+
+  stopBatchCheckSeoUrls() {
+    this.urlPopupBatchStopRequested = true;
+  },
+
+  async checkAllPopupSeoUrls() {
+    if (this.urlPopupBatchChecking || this.urlPopupLoading || this.urlPopupDiscovering) return;
+    const queue = this.urlPopupItems.filter((item) => Boolean(item?.check_url));
+    if (queue.length === 0) return;
+
+    this.urlPopupBatchChecking = true;
+    this.urlPopupBatchStopRequested = false;
+    this.urlPopupBatchDone = 0;
+    this.urlPopupBatchTotal = queue.length;
+
+    const csrfToken = document
+      .querySelector('meta[name="csrf-token"]')
+      ?.getAttribute('content');
+
+    let succeeded = 0;
+    let failed = 0;
+
+    try {
+      for (const item of queue) {
+        if (this.urlPopupBatchStopRequested || !this.urlPopupWebsite) {
+          break;
+        }
+
+        this.checkingSeoUrlId = item.id;
+
+        try {
+          const response = await fetch(item.check_url, {
+            method: 'POST',
+            headers: {
+              Accept: 'application/json',
+              'Content-Type': 'application/json',
+              ...(csrfToken ? { 'X-CSRF-TOKEN': csrfToken } : {}),
+            },
+            body: JSON.stringify({}),
+          });
+
+          const data = await response.json().catch(() => ({}));
+          const ok = response.ok && Boolean(data.ok);
+
+          if (ok && data.item) {
+            const idx = this.urlPopupItems.findIndex((row) => row.id === item.id);
+            if (idx !== -1) {
+              this.urlPopupItems.splice(idx, 1, data.item);
+            }
+            if (data.summary) {
+              this.urlPopupSummary = data.summary;
+            }
+            succeeded++;
+          } else {
+            failed++;
+          }
+        } catch {
+          failed++;
+        }
+
+        this.urlPopupBatchDone++;
+      }
+    } finally {
+      const wasStopped = this.urlPopupBatchStopRequested;
+      const doneCount = this.urlPopupBatchDone;
+      const totalCount = this.urlPopupBatchTotal;
+
+      this.checkingSeoUrlId = null;
+      this.urlPopupBatchChecking = false;
+      this.urlPopupBatchStopRequested = false;
+
+      if (doneCount > 0) {
+        const msg = wasStopped
+          ? `Cek index dihentikan (${doneCount}/${totalCount} URL selesai: ${succeeded} berhasil${failed > 0 ? `, ${failed} gagal` : ''}).`
+          : `Cek index selesai untuk semua ${totalCount} URL (${succeeded} berhasil${failed > 0 ? `, ${failed} gagal` : ''}).`;
+
+        window.dispatchEvent(
+          new CustomEvent('notify', {
+            detail: {
+              message: msg,
+              type: failed > 0 && succeeded === 0 ? 'error' : 'success',
+            },
+          })
+        );
+      }
     }
   },
 }));
