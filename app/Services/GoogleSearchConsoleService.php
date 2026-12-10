@@ -72,7 +72,7 @@ class GoogleSearchConsoleService
         }
 
         try {
-            $credentials = $this->parseServiceAccountJson((string) $property->gsc_service_account_json);
+            $credentials = $this->parseServiceAccountJson((string) $property->resolvedGscServiceAccountJson());
             $accessToken = $this->getAccessToken($credentials);
 
             $response = Http::timeout(15)
@@ -212,7 +212,7 @@ class GoogleSearchConsoleService
         $startDate = now()->timezone('UTC')->subDays($days)->toDateString();
 
         try {
-            $credentials = $this->parseServiceAccountJson((string) $property->gsc_service_account_json);
+            $credentials = $this->parseServiceAccountJson((string) $property->resolvedGscServiceAccountJson());
             $accessToken = $this->getAccessToken($credentials);
             $encodedSiteUrl = rawurlencode(trim((string) $property->gsc_site_url));
             $endpoint = sprintf('https://www.googleapis.com/webmasters/v3/sites/%s/searchAnalytics/query', $encodedSiteUrl);

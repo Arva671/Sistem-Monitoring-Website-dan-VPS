@@ -30,6 +30,11 @@ class SeoUrlDiscoveryService
 
     protected ?string $discoveredSitemapUrl = null;
 
+    /**
+     * @var array<int, string>
+     */
+    protected array $discoveredSitemapUrls = [];
+
     public function __construct(
         protected SitemapWatcherService $sitemapWatcherService,
         protected SeoTechnicalAuditService $technicalAuditService
@@ -194,9 +199,25 @@ class SeoUrlDiscoveryService
         if (! empty($resolvedSitemap) && empty($property->sitemap_url)) {
             $propertyPatch['sitemap_url'] = $resolvedSitemap;
         }
+        $mergedSitemaps = array_values(array_unique(array_filter(array_merge(
+            $property->extractedSitemapUrls(),
+            $this->discoveredSitemapUrls,
+            $resolvedSitemap ? [$resolvedSitemap] : []
+        ))));
+        if ($mergedSitemaps !== []) {
+            $propertyPatch['sitemap_urls'] = $mergedSitemaps;
+            if (empty($property->sitemap_url)) {
+                $propertyPatch['sitemap_url'] = $mergedSitemaps[0];
+            }
+        }
         $property->update($propertyPatch);
 
         $totalUrls = $property->urls()->count();
+        $sitemapCount = count($mergedSitemaps);
+        $sitemapInfo = $sitemapCount > 0 ? sprintf(' dari %d sitemap', $sitemapCount) : '';
+        $newUrlInfo = $imported > 0
+            ? sprintf('%d URL baru ditambahkan', $imported)
+            : 'tidak ada ketambahan URL baru';
 
         return [
             'ok' => true,
@@ -206,11 +227,13 @@ class SeoUrlDiscoveryService
             'imported' => $imported,
             'updated' => $updated,
             'total_urls' => $totalUrls,
+            'sitemap_urls' => $mergedSitemaps,
             'message' => sprintf(
-                'Auto-Discovery via %s selesai: %d URL Post/Page ditemukan (%d baru ditambahkan, total %d URL tersimpan).',
+                'Reload via %s%s selesai: %d URL ditemukan (%s, total %d URL tersimpan).',
                 $layerLabel,
+                $sitemapInfo,
                 count($candidates),
-                $imported,
+                $newUrlInfo,
                 $totalUrls
             ),
         ];
@@ -248,38 +271,45 @@ class SeoUrlDiscoveryService
         ?string $contentHomeUrl = null
     ): array {
         $this->discoveredSitemapUrl = null;
-        $candidateSitemaps = [];
+        $this->discoveredSitemapUrls = [];
+        $prioritySitemaps = [];
 
-        if (! empty($property->sitemap_url)) {
-            $candidateSitemaps[] = trim((string) $property->sitemap_url);
+        foreach ($property->extractedSitemapUrls() as $savedSitemap) {
+            $prioritySitemaps[] = $savedSitemap;
         }
 
         if (! empty($directSitemapUrl)) {
-            $candidateSitemaps[] = trim($directSitemapUrl);
+            $prioritySitemaps[] = trim($directSitemapUrl);
         }
 
         foreach ($this->fetchRobotsSitemapDirectives($origin) as $robotsSitemap) {
-            $candidateSitemaps[] = $robotsSitemap;
+            $prioritySitemaps[] = $robotsSitemap;
         }
 
+        $fallbackSitemaps = [];
         if ($contentHomeUrl !== null) {
             $subPath = trim((string) (parse_url($contentHomeUrl, PHP_URL_PATH) ?: ''), '/');
             if ($subPath !== '') {
-                $candidateSitemaps[] = $origin.'/'.$subPath.'/sitemap.xml';
-                $candidateSitemaps[] = $origin.'/'.$subPath.'/sitemap_index.xml';
+                $fallbackSitemaps[] = $origin.'/'.$subPath.'/sitemap.xml';
+                $fallbackSitemaps[] = $origin.'/'.$subPath.'/sitemap_index.xml';
             }
         }
 
-        $candidateSitemaps[] = $origin.'/sitemap_index.xml';
-        $candidateSitemaps[] = $origin.'/wp-sitemap.xml';
-        $candidateSitemaps[] = $origin.'/sitemap.xml';
+        $fallbackSitemaps[] = $origin.'/sitemap_index.xml';
+        $fallbackSitemaps[] = $origin.'/wp-sitemap.xml';
+        $fallbackSitemaps[] = $origin.'/sitemap.xml';
 
-        $candidateSitemaps = array_values(array_unique(array_filter($candidateSitemaps)));
-        $explicitSitemaps = array_filter([$property->sitemap_url, $directSitemapUrl]);
+        $prioritySitemaps = array_values(array_unique(array_filter($prioritySitemaps)));
+        $fallbackSitemaps = array_values(array_unique(array_filter(array_diff($fallbackSitemaps, $prioritySitemaps))));
+        $explicitSitemaps = array_filter(array_merge($property->extractedSitemapUrls(), [$directSitemapUrl]));
         $deadline = microtime(true) + 15.0;
 
-        foreach ($candidateSitemaps as $rootSitemap) {
-            if (microtime(true) >= $deadline) {
+        $visited = [];
+        $collected = [];
+
+        // Extract from ALL saved / robots.txt / direct sitemaps (supports > 1 sitemap per website)
+        foreach ($prioritySitemaps as $rootSitemap) {
+            if (microtime(true) >= $deadline || count($collected) >= $maxUrls) {
                 break;
             }
 
@@ -288,12 +318,33 @@ class SeoUrlDiscoveryService
                 continue;
             }
 
-            $visited = [];
-            $collected = [];
+            $beforeCount = count($collected);
             $this->collectSmartSitemapUrls($rootSitemap, 0, 3, $maxUrls, $baseHost, $visited, $collected, $deadline, $isExplicit);
+
+            if (count($collected) > $beforeCount) {
+                $this->discoveredSitemapUrl ??= $rootSitemap;
+                $this->discoveredSitemapUrls[] = $rootSitemap;
+            }
+        }
+
+        if ($collected !== []) {
+            $this->discoveredSitemapUrls = array_values(array_unique($this->discoveredSitemapUrls));
+
+            return $collected;
+        }
+
+        // Probe standard fallback sitemap paths if priority sitemaps yielded nothing
+        foreach ($fallbackSitemaps as $rootSitemap) {
+            if (microtime(true) >= $deadline) {
+                break;
+            }
+
+            $this->collectSmartSitemapUrls($rootSitemap, 0, 3, $maxUrls, $baseHost, $visited, $collected, $deadline, false);
 
             if ($collected !== []) {
                 $this->discoveredSitemapUrl = $rootSitemap;
+                $this->discoveredSitemapUrls[] = $rootSitemap;
+                $this->discoveredSitemapUrls = array_values(array_unique($this->discoveredSitemapUrls));
 
                 return $collected;
             }
@@ -488,6 +539,7 @@ class SeoUrlDiscoveryService
 
             $parsed = $this->sitemapWatcherService->parseSitemapXmlDetailed((string) $response->body(), $sitemapUrl);
             if ($parsed['type'] === 'index') {
+                $this->discoveredSitemapUrls[] = $sitemapUrl;
                 foreach ($parsed['sitemaps'] as $childSitemap) {
                     if (count($collected) >= $maxUrls || count($visited) >= 35) {
                         break;
@@ -499,6 +551,10 @@ class SeoUrlDiscoveryService
                 }
 
                 return;
+            }
+
+            if ($parsed['entries'] !== []) {
+                $this->discoveredSitemapUrls[] = $sitemapUrl;
             }
 
             foreach ($parsed['entries'] as $entry) {

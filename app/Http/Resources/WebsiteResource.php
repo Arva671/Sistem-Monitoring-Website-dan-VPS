@@ -18,12 +18,15 @@ class WebsiteResource extends JsonResource
         $seoProp = $this->relationLoaded('seoProperty') ? $this->seoProperty : null;
         $gscClientEmail = null;
 
-        if ($seoProp && ! empty($seoProp->gsc_service_account_json)) {
-            try {
-                $parsed = app(GoogleSearchConsoleService::class)->parseServiceAccountJson((string) $seoProp->gsc_service_account_json);
-                $gscClientEmail = $parsed['client_email'];
-            } catch (Throwable) {
-                $gscClientEmail = null;
+        if ($seoProp) {
+            $resolvedJson = $seoProp->resolvedGscServiceAccountJson();
+            if (! empty($resolvedJson)) {
+                try {
+                    $parsed = app(GoogleSearchConsoleService::class)->parseServiceAccountJson($resolvedJson);
+                    $gscClientEmail = $parsed['client_email'];
+                } catch (Throwable) {
+                    $gscClientEmail = null;
+                }
             }
         }
 
@@ -80,6 +83,7 @@ class WebsiteResource extends JsonResource
             'seo_property_id' => $seoProp?->id,
             'gsc_site_url' => $seoProp?->gsc_site_url,
             'sitemap_url' => $seoProp?->sitemap_url,
+            'sitemap_urls' => $seoProp ? $seoProp->extractedSitemapUrls() : [],
             'preferred_method' => $seoProp?->preferred_method ?? 'auto',
             'has_gsc_credentials' => $seoProp ? $seoProp->hasGscCredentials() : false,
             'gsc_client_email' => $gscClientEmail,

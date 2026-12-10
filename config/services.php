@@ -24,4 +24,8 @@ return [
         'secret' => env('CRON_SECRET'),
     ],
 
+    'gsc' => [
+        'service_account_json' => env('GSC_DEFAULT_SERVICE_ACCOUNT_JSON'),
+    ],
+
 ];

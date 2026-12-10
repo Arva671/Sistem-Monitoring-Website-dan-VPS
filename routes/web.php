@@ -5,6 +5,7 @@ use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\ErrorLogController;
 use App\Http\Controllers\NotificationHistoryController;
 use App\Http\Controllers\SeoIndexingController;
+use App\Http\Controllers\SeoSettingController;
 use App\Http\Controllers\VpsController;
 use App\Http\Controllers\WebsiteController;
 use App\Http\Controllers\WhatsappSettingController;
@@ -74,6 +75,11 @@ Route::get('/whatsapp', [WhatsappSettingController::class, 'index'])->name('what
 Route::put('/whatsapp', [WhatsappSettingController::class, 'update'])->name('whatsapp.update');
 Route::post('/whatsapp/test', [WhatsappSettingController::class, 'test'])->name('whatsapp.test');
 Route::post('/whatsapp/recap', [WhatsappSettingController::class, 'sendRecap'])->name('whatsapp.recap');
+
+// Integrasi Google Search Console (Default Global JSON)
+Route::get('/gsc-settings', [SeoSettingController::class, 'index'])->name('gsc-settings.index');
+Route::put('/gsc-settings', [SeoSettingController::class, 'update'])->name('gsc-settings.update');
+Route::delete('/gsc-settings', [SeoSettingController::class, 'destroy'])->name('gsc-settings.destroy');
 
 // Cron Production (Terproteksi CRON_SECRET)
 Route::get('/cron/monitor', [CronController::class, 'monitor'])->name('cron.monitor');

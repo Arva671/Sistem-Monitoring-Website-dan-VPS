@@ -807,21 +807,8 @@
 
                             <div class="seo-modal-intro">
                                 <span class="badge tone-ok" style="font-size: 10px;">Otomatis Aktif</span>
-                                <span>HTTP &amp; Redirect • Meta Noindex • Canonical • Robots.txt &amp; AI Crawlers • deteksi <code>llms.txt</code></span>
+                                <span>Deteksi Sitemap XML otomatis (mendukung &gt; 1 sitemap) • HTTP &amp; Redirect • Meta Noindex • Canonical • Robots.txt &amp; AI Crawlers • <code>llms.txt</code></span>
                             </div>
-
-                            <label class="field">
-                                <span>URL Sitemap XML (Opsional)</span>
-                                <input
-                                    type="url"
-                                    name="sitemap_url"
-                                    class="mono"
-                                    :disabled="checkCategory !== 'live_and_indexing'"
-                                    placeholder="https://domainanda.com/sitemap.xml"
-                                    x-model="sitemapUrl"
-                                />
-                                <small>Mendukung sitemap bertingkat &amp; <code>.xml.gz</code> untuk memantau URL baru atau terhapus.</small>
-                            </label>
 
                             <label class="seo-cwv-toggle">
                                 <span>
@@ -852,7 +839,7 @@
 
                             <div class="seo-accordion-body" x-show="showGscAdvanced" x-cloak>
                                 <small style="color: var(--muted); font-size: 11px; line-height: 1.45;">
-                                    Untuk data indeks resmi &amp; grafik klik/tayangan 28 hari, tambahkan email Service Account sebagai <strong>Owner</strong> di Google Search Console.
+                                    Kunci Service Account Google (.json) otomatis memakai pengaturan global (<a href="{{ route('gsc-settings.index') }}" class="text-link">ubah di Integrasi GSC</a>). Pastikan email Service Account sudah menjadi <strong>Owner</strong> di properti GSC berikut.
                                 </small>
 
                                 <div class="form-grid">
@@ -882,52 +869,6 @@
                                         </span>
                                     </label>
                                 </div>
-
-                                <div class="field">
-                                    <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px;">
-                                        <span>Kunci Service Account Google (.json)</span>
-                                        <button
-                                            type="button"
-                                            class="text-link"
-                                            style="background: none; border: 0; padding: 0; font-size: 11px; cursor: pointer;"
-                                            @click="showGscJsonPaste = !showGscJsonPaste"
-                                            x-text="showGscJsonPaste ? 'Pilih file .json saja' : 'Atau tempel teks JSON'"
-                                        ></button>
-                                    </div>
-
-                                    <input
-                                        x-show="!showGscJsonPaste"
-                                        type="file"
-                                        name="gsc_service_account_file"
-                                        accept=".json,application/json"
-                                        :disabled="checkCategory !== 'live_and_indexing'"
-                                    />
-
-                                    <textarea
-                                        x-show="showGscJsonPaste"
-                                        x-cloak
-                                        name="gsc_service_account_json"
-                                        rows="3"
-                                        class="mono"
-                                        style="width: 100%; padding: 8px; border-radius: 7px; border: 1px solid #d9e5e5; font-size: 11px;"
-                                        :disabled="checkCategory !== 'live_and_indexing'"
-                                        placeholder='{"type":"service_account","client_email":"...","private_key":"..."}'
-                                        x-model="gscServiceAccountJson"
-                                    ></textarea>
-                                </div>
-
-                                <template x-if="isEdit && hasGscCredentials">
-                                    <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 8px 10px; border-radius: 8px; background: #f3faf9; font-size: 11.5px;">
-                                        <span>
-                                            <strong style="color: var(--ok);">Kredensial GSC tersimpan terenkripsi</strong>
-                                            <span class="mono" x-show="gscClientEmail" x-text="' (' + gscClientEmail + ')'"></span>
-                                        </span>
-                                        <label style="display: inline-flex; align-items: center; gap: 6px; cursor: pointer;">
-                                            <input type="checkbox" name="clear_gsc_json" value="1" x-model="clearGscJson" />
-                                            <span>Hapus kredensial GSC</span>
-                                        </label>
-                                    </div>
-                                </template>
                             </div>
 
                             <div style="display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 11px; color: var(--muted);">
@@ -1057,6 +998,36 @@
             </div>
         </div>
 
+        {{-- Floating indicator saat cek index URL berjalan di belakang layar (popup ditutup) --}}
+        <div
+            x-show="urlPopupBatchChecking && urlPopupWebsite === null"
+            x-cloak
+            style="position: fixed; bottom: 20px; left: 24px; z-index: 60; display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-radius: 12px; background: #ffffff; border: 1px solid #cce7e3; box-shadow: 0 10px 28px rgba(15, 23, 42, 0.14); font-size: 12.5px;"
+        >
+            <svg aria-hidden="true" class="icon spin-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M19.5 10A7.7 7.7 0 0 0 6 6.5L4 9m0 0V4m0 5h5m-4.5 5A7.7 7.7 0 0 0 18 17.5l2-2.5m0 0v5m0-5h-5"></path>
+            </svg>
+            <div>
+                <strong style="display: block; color: var(--ink);" x-text="'Cek Index Berjalan: ' + (urlBatchWebsite?.name || '')"></strong>
+                <span class="mono" style="font-size: 11px; color: var(--muted);" x-text="urlPopupBatchDone + ' / ' + urlPopupBatchTotal + ' URL'"></span>
+            </div>
+            <button
+                type="button"
+                class="button button-outline seo-btn-sm"
+                @click="urlBatchWebsite && openUrlPopup(urlBatchWebsite)"
+            >
+                Buka
+            </button>
+            <button
+                type="button"
+                class="button button-outline seo-btn-sm"
+                style="border-color: var(--danger); color: var(--danger);"
+                @click="stopBatchCheckSeoUrls()"
+            >
+                Stop
+            </button>
+        </div>
+
         {{-- Modal Popup Daftar URL & Status Indexing (Lazy-load AJAX) --}}
         <div
             class="modal-backdrop"
@@ -1158,7 +1129,7 @@
                                 class="button button-outline"
                                 x-show="!urlPopupBatchChecking"
                                 :disabled="urlPopupDiscovering || urlPopupLoading || Number(urlPopupSummary.total || 0) === 0"
-                                @click="startBatchCheckSeoUrls(Number(urlPopupSummary.pending || 0) === 0)"
+                                @click="requestBatchCheckSeoUrls(Number(urlPopupSummary.pending || 0) === 0)"
                             >
                                 <svg aria-hidden="true" class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
                                     <path d="m9 12 2 2 4-4"></path>
@@ -1175,11 +1146,11 @@
                                 x-show="!urlPopupBatchChecking && Number(urlPopupSummary.pending || 0) > 0 && Number(urlPopupSummary.total || 0) > Number(urlPopupSummary.pending || 0)"
                                 x-cloak
                                 :disabled="urlPopupDiscovering || urlPopupLoading"
-                                @click="startBatchCheckSeoUrls(true)"
-                                title="Paksa cek ulang seluruh URL dari awal"
+                                @click="requestBatchCheckSeoUrls(true)"
+                                title="Reset dan cek ulang seluruh URL dari awal (No. 1)"
                                 style="font-size: 12px;"
                             >
-                                <span>Cek Ulang Semua</span>
+                                <span>Reset &amp; Cek dari Awal</span>
                             </button>
 
                             <button
@@ -1201,13 +1172,54 @@
                                 class="button button-primary"
                                 :disabled="urlPopupDiscovering || urlPopupLoading || urlPopupBatchChecking"
                                 @click="discoverPopupUrls()"
+                                title="Reload sitemap tersimpan & cek apakah ada ketambahan URL baru"
                             >
                                 <svg aria-hidden="true" class="icon" :class="urlPopupDiscovering ? 'spin-icon' : ''" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
                                     <path d="M19.5 10A7.7 7.7 0 0 0 6 6.5L4 9m0 0V4m0 5h5m-4.5 5A7.7 7.7 0 0 0 18 17.5l2-2.5m0 0v5m0-5h-5"></path>
                                 </svg>
-                                <span x-text="urlPopupDiscovering ? 'Memindai URL...' : 'Scan Ulang URL'">Scan Ulang URL</span>
+                                <span x-text="urlPopupDiscovering ? 'Mengecek URL baru...' : 'Reload & Cek URL Baru'">Reload &amp; Cek URL Baru</span>
                             </button>
                         @endif
+                    </div>
+
+                    <div
+                        x-show="urlPopupSitemaps.length > 0"
+                        x-cloak
+                        style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 6px 10px; border-radius: 8px; background: #f3faf9; border: 1px solid #d9ece9; font-size: 11px; color: var(--muted);"
+                    >
+                        <strong style="color: var(--ink);" x-text="urlPopupSitemaps.length + ' Sitemap Tersimpan:'"></strong>
+                        <template x-for="sm in urlPopupSitemaps" :key="sm">
+                            <span class="badge tone-neutral mono" style="font-size: 10.5px;" x-text="sm"></span>
+                        </template>
+                    </div>
+
+                    <div
+                        x-show="confirmResetBatchModal"
+                        x-cloak
+                        role="alertdialog"
+                        aria-live="assertive"
+                        style="display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 10px 12px; border-radius: 10px; background: #fff7ed; border: 1px solid #fdba74; font-size: 12px;"
+                    >
+                        <div style="color: #9a3412;">
+                            <strong style="display: block;">Konfirmasi Reset: Ngulang Cek dari No. 1 (Awal)?</strong>
+                            <span x-text="'Semua ' + Number(urlPopupSummary.total || 0) + ' URL akan dicek ulang dari awal (nomor 1).'"></span>
+                        </div>
+                        <div style="display: flex; gap: 8px;">
+                            <button
+                                type="button"
+                                class="button button-ghost seo-btn-sm"
+                                @click="confirmResetBatchModal = false"
+                            >
+                                Batal
+                            </button>
+                            <button
+                                type="button"
+                                class="button button-primary seo-btn-sm"
+                                @click="confirmResetAndStartBatch()"
+                            >
+                                Ya, Reset &amp; Mulai dari Awal
+                            </button>
+                        </div>
                     </div>
 
                     <div class="seo-url-table-wrap">

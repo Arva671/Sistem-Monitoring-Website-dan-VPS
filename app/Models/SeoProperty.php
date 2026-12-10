@@ -19,6 +19,7 @@ class SeoProperty extends Model
         'base_url',
         'gsc_site_url',
         'sitemap_url',
+        'sitemap_urls',
         'preferred_method',
         'gsc_service_account_json',
         'is_active',
@@ -45,6 +46,7 @@ class SeoProperty extends Model
     {
         return [
             'website_id' => 'integer',
+            'sitemap_urls' => 'array',
             'gsc_service_account_json' => SafeEncryptedString::class,
             'is_active' => 'boolean',
             'monitor_cwv' => 'boolean',
@@ -84,9 +86,35 @@ class SeoProperty extends Model
         return $this->hasMany(SeoCwvCheck::class, 'seo_property_id');
     }
 
+    public function resolvedGscServiceAccountJson(): ?string
+    {
+        $perProperty = trim((string) $this->gsc_service_account_json);
+        if ($perProperty !== '') {
+            return $perProperty;
+        }
+
+        return SeoSetting::current()->resolvedJson();
+    }
+
     public function hasGscCredentials(): bool
     {
-        return ! empty($this->gsc_service_account_json) && ! empty($this->gsc_site_url);
+        return ! empty($this->resolvedGscServiceAccountJson()) && ! empty($this->gsc_site_url);
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    public function extractedSitemapUrls(): array
+    {
+        $list = is_array($this->sitemap_urls) ? $this->sitemap_urls : [];
+        if (! empty($this->sitemap_url)) {
+            array_unshift($list, trim((string) $this->sitemap_url));
+        }
+
+        return array_values(array_unique(array_filter(array_map(
+            static fn (mixed $u): string => trim((string) $u),
+            $list
+        ))));
     }
 
     public function remainingDailyGscQuota(): int

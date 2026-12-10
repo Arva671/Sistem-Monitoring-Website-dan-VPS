@@ -32,7 +32,8 @@ class WebsiteMonitorService
     ];
 
     public function __construct(
-        protected IncidentService $incidentService
+        protected IncidentService $incidentService,
+        protected ?int $liveRetryDelaySeconds = null
     ) {}
 
     /**
@@ -317,6 +318,57 @@ class WebsiteMonitorService
      */
     protected function inspectLiveEndpoint(Website $website, string $targetDisplay): array
     {
+        $result = $this->probeLiveEndpointOnce($website, $targetDisplay);
+
+        if ($result['live_status'] === 'down') {
+            $delay = $this->resolveLiveRetryDelaySeconds();
+            if ($delay > 0) {
+                sleep($delay);
+            }
+
+            $retryResult = $this->probeLiveEndpointOnce($website, $targetDisplay);
+            $result = $retryResult;
+
+            if ($result['live_status'] === 'down' && is_array($result['pending_incident'])) {
+                $existingLog = (string) ($result['pending_incident']['technical_log'] ?? '');
+                $result['pending_incident']['technical_log'] = trim($existingLog."\nVerifikasi Ulang: Tetap gagal setelah jeda 10 detik (timeout 15 detik/percobaan).");
+            }
+        }
+
+        if (is_array($result['pending_incident'])) {
+            $this->incidentService->recordOrUpdateIncident('website', $website->id, $targetDisplay, $result['pending_incident']);
+        }
+
+        unset($result['pending_incident']);
+
+        return $result;
+    }
+
+    protected function resolveLiveRetryDelaySeconds(): int
+    {
+        if ($this->liveRetryDelaySeconds !== null) {
+            return max(0, $this->liveRetryDelaySeconds);
+        }
+
+        return app()->runningUnitTests() ? 0 : 10;
+    }
+
+    /**
+     * Execute a single live HTTP probe (15s timeout) without committing incident side effects.
+     *
+     * @return array{
+     *     http_status: int|null,
+     *     live_status: string,
+     *     content_status: string,
+     *     redirect_target_url: string|null,
+     *     response_time_ms: int|null,
+     *     detected_tech_stack: string|null,
+     *     ai_summary: string|null,
+     *     pending_incident: array<string, mixed>|null
+     * }
+     */
+    protected function probeLiveEndpointOnce(Website $website, string $targetDisplay): array
+    {
         $targetUrl = trim($website->url);
         $expectedHost = $this->normalizeHost($targetUrl);
         $currentUrl = $targetUrl;
@@ -331,10 +383,11 @@ class WebsiteMonitorService
         $responseTimeMs = null;
         $detectedTechStack = null;
         $aiSummary = null;
+        $pendingIncident = null;
 
         try {
             while ($hop <= $maxSameHostHops) {
-                $response = MonitorHttp::browser(12, 7)
+                $response = MonitorHttp::browser(15, 10)
                     ->withoutRedirecting()
                     ->get($currentUrl);
 
@@ -351,7 +404,7 @@ class WebsiteMonitorService
                         $contentStatus = 'redirect';
                         $redirectTargetUrl = $resolvedLocation ?: ($locationHeader ?: 'URL tujuan tidak diketahui');
 
-                        $this->incidentService->recordOrUpdateIncident('website', $website->id, $targetDisplay, [
+                        $pendingIncident = [
                             'category' => 'redirect_detected',
                             'http_code' => $this->formatHttpCode($httpStatus),
                             'response_time_ms' => $responseTimeMs,
@@ -363,7 +416,7 @@ class WebsiteMonitorService
                                 sprintf('Location: %s', $redirectTargetUrl),
                                 sprintf('Validasi Konten: Gagal (Domain tujuan %s tidak cocok dengan %s)', $redirectHost ?: 'asing', $expectedHost),
                             ]),
-                        ]);
+                        ];
                         break;
                     }
 
@@ -374,7 +427,7 @@ class WebsiteMonitorService
                         $liveStatus = 'down';
                         $contentStatus = 'down';
 
-                        $this->incidentService->recordOrUpdateIncident('website', $website->id, $targetDisplay, [
+                        $pendingIncident = [
                             'category' => 'website_down',
                             'http_code' => $this->formatHttpCode($httpStatus),
                             'response_time_ms' => $responseTimeMs,
@@ -384,7 +437,7 @@ class WebsiteMonitorService
                                 'Batas pengalihan internal terlampaui (> 4 redirect beruntun).',
                                 'Validasi Ketersediaan: Gagal (Terdeteksi redirect loop)',
                             ]),
-                        ]);
+                        ];
                         break;
                     }
 
@@ -402,7 +455,7 @@ class WebsiteMonitorService
                             $contentStatus = 'redirect';
                             $redirectTargetUrl = $metaRefreshUrl;
 
-                            $this->incidentService->recordOrUpdateIncident('website', $website->id, $targetDisplay, [
+                            $pendingIncident = [
                                 'category' => 'redirect_detected',
                                 'http_code' => $this->formatHttpCode($httpStatus),
                                 'response_time_ms' => $responseTimeMs,
@@ -414,7 +467,7 @@ class WebsiteMonitorService
                                     sprintf('Meta Refresh Target: %s', $metaRefreshUrl),
                                     sprintf('Validasi Konten: Gagal (Meta redirect ke domain asing %s)', $metaHost),
                                 ]),
-                            ]);
+                            ];
                             break;
                         }
                     }
@@ -425,7 +478,7 @@ class WebsiteMonitorService
                         $contentStatus = 'invalid';
                         $detectedTechStack = $this->detectTechStack($response->headers(), $body) ?? 'HTML Static';
 
-                        $this->incidentService->recordOrUpdateIncident('website', $website->id, $targetDisplay, [
+                        $pendingIncident = [
                             'category' => 'website_down',
                             'http_code' => $this->formatHttpCode($httpStatus),
                             'response_time_ms' => $responseTimeMs,
@@ -435,7 +488,7 @@ class WebsiteMonitorService
                                 sprintf('HTTP/1.1 %s', $this->formatHttpCode($httpStatus)),
                                 'Validasi Konten: Gagal ('.($contentCheck['reason'] ?? 'Konten halaman tidak valid').')',
                             ]),
-                        ]);
+                        ];
                         break;
                     }
 
@@ -452,7 +505,7 @@ class WebsiteMonitorService
                         $contentStatus = 'invalid';
                         $aiSummary = (new AiDiagnosisService)->formatDefacementSummary($semanticScan);
 
-                        $this->incidentService->recordOrUpdateIncident('website', $website->id, $targetDisplay, [
+                        $pendingIncident = [
                             'category' => 'content_defaced',
                             'http_code' => $this->formatHttpCode($httpStatus).' (Defaced)',
                             'response_time_ms' => $responseTimeMs,
@@ -465,7 +518,7 @@ class WebsiteMonitorService
                                 'Cuplikan Teks: '.($semanticScan['snippet'] ?? '-'),
                             ]),
                             'ai_summary' => $aiSummary,
-                        ]);
+                        ];
                         break;
                     }
 
@@ -485,7 +538,7 @@ class WebsiteMonitorService
                     $contentStatus = 'down';
                     $redirectTargetUrl = null;
 
-                    $this->incidentService->recordOrUpdateIncident('website', $website->id, $targetDisplay, [
+                    $pendingIncident = [
                         'category' => 'website_down',
                         'http_code' => $this->formatHttpCode($httpStatus),
                         'response_time_ms' => $responseTimeMs,
@@ -496,7 +549,7 @@ class WebsiteMonitorService
                             sprintf('HTTP/1.1 %s', $this->formatHttpCode($httpStatus)),
                             sprintf('Validasi Ketersediaan: Gagal (Server mengembalikan status %d)', $httpStatus),
                         ]),
-                    ]);
+                    ];
                 }
 
                 break;
@@ -508,7 +561,7 @@ class WebsiteMonitorService
             $httpStatus = null;
             $redirectTargetUrl = null;
 
-            $this->incidentService->recordOrUpdateIncident('website', $website->id, $targetDisplay, [
+            $pendingIncident = [
                 'category' => 'website_down',
                 'http_code' => 'Connection Error',
                 'response_time_ms' => $responseTimeMs,
@@ -519,7 +572,7 @@ class WebsiteMonitorService
                     'Koneksi jaringan / TLS / DNS gagal sebelum menerima respons HTTP.',
                     'Detail Error: '.$this->cleanExceptionMessage($e->getMessage()),
                 ]),
-            ]);
+            ];
         }
 
         return [
@@ -530,6 +583,7 @@ class WebsiteMonitorService
             'response_time_ms' => $responseTimeMs,
             'detected_tech_stack' => $detectedTechStack,
             'ai_summary' => $aiSummary,
+            'pending_incident' => $pendingIncident,
         ];
     }
 

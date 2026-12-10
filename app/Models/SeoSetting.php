@@ -1,0 +1,76 @@
+<?php
+
+namespace App\Models;
+
+use App\Casts\SafeEncryptedString;
+use App\Services\GoogleSearchConsoleService;
+use Illuminate\Database\Eloquent\Model;
+use Throwable;
+
+class SeoSetting extends Model
+{
+    protected $fillable = [
+        'gsc_service_account_json',
+    ];
+
+    protected $hidden = [
+        'gsc_service_account_json',
+    ];
+
+    /**
+     * @return array<string, string>
+     */
+    protected function casts(): array
+    {
+        return [
+            'gsc_service_account_json' => SafeEncryptedString::class,
+        ];
+    }
+
+    public static function current(): self
+    {
+        $row = static::query()->first();
+        if ($row !== null && ! empty($row->gsc_service_account_json)) {
+            return $row;
+        }
+
+        $envJson = trim((string) config('services.gsc.service_account_json', ''));
+
+        return $row ?? new static([
+            'gsc_service_account_json' => $envJson !== '' ? $envJson : null,
+        ]);
+    }
+
+    public function resolvedJson(): ?string
+    {
+        $stored = trim((string) $this->gsc_service_account_json);
+        if ($stored !== '') {
+            return $stored;
+        }
+
+        $envJson = trim((string) config('services.gsc.service_account_json', ''));
+
+        return $envJson !== '' ? $envJson : null;
+    }
+
+    public function hasGscServiceAccount(): bool
+    {
+        return $this->resolvedJson() !== null;
+    }
+
+    public function clientEmail(): ?string
+    {
+        $json = $this->resolvedJson();
+        if ($json === null) {
+            return null;
+        }
+
+        try {
+            $parsed = app(GoogleSearchConsoleService::class)->parseServiceAccountJson($json);
+
+            return $parsed['client_email'];
+        } catch (Throwable) {
+            return null;
+        }
+    }
+}

@@ -380,6 +380,7 @@ class WebsiteController extends Controller
                 'name' => $website->name,
                 'url' => $website->url,
             ],
+            'sitemap_urls' => $property->extractedSitemapUrls(),
             'summary' => $summary,
             'urls' => $urls,
         ]);
