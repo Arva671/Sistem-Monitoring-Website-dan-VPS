@@ -1363,8 +1363,9 @@ window.Alpine = Alpine;
 Alpine.start();
 
 /**
- * Enable instant live-search (without pressing Enter) on all filter-bar search inputs
- * across Websites, Error Logs, Notifications, and SEO & Live Indexing pages.
+ * Enable instant 0ms live-search (without pressing Enter, zero lag on Vercel)
+ * on all filter-bar search inputs across Websites, Error Logs, Notifications,
+ * and SEO & Live Indexing pages.
  */
 function initLiveFilterSearch() {
   const forms = Array.from(document.querySelectorAll('form.filter-bar'));
@@ -1389,12 +1390,73 @@ function initLiveFilterSearch() {
       : [];
     const headingIndex = sectionHeaderHeading ? allHeadings.indexOf(sectionHeaderHeading) : -1;
 
+    // Detect if server already pre-filtered rows or if table has multiple pages
+    const initialSearchVal = (searchInput.value || '').trim();
+    const hasPagination = () =>
+      Boolean(targetPanel.querySelector('a[href*="page="], .pagination, .pagination-controls'));
+    let needsServerFetch = initialSearchVal !== '' || hasPagination();
+
     let debounceTimer = null;
     let activeController = null;
     let lastRequestedUrl = null;
 
+    const applyClientFilter = (rawQuery) => {
+      const tbody = targetPanel.querySelector('tbody');
+      if (!tbody) return;
+
+      const query = (rawQuery || '').trim().toLowerCase();
+      const tokens = query === '' ? [] : query.split(/\s+/).filter(Boolean);
+
+      // Remove previous dynamic empty-state row if any
+      const existingDynamicEmpty = tbody.querySelector('tr[data-live-search-empty="1"]');
+      if (existingDynamicEmpty) {
+        existingDynamicEmpty.remove();
+      }
+
+      const dataRows = Array.from(tbody.querySelectorAll('tr')).filter(
+        (tr) => !tr.querySelector('.empty-box')
+      );
+
+      if (dataRows.length === 0) return;
+
+      let visibleCount = 0;
+      dataRows.forEach((tr) => {
+        if (tokens.length === 0) {
+          tr.style.display = '';
+          visibleCount++;
+          return;
+        }
+
+        const rowText = (tr.textContent || '').toLowerCase();
+        const isMatch = tokens.every((token) => rowText.includes(token));
+        tr.style.display = isMatch ? '' : 'none';
+        if (isMatch) visibleCount++;
+      });
+
+      if (visibleCount === 0 && tokens.length > 0) {
+        const colCount =
+          targetPanel.querySelectorAll('thead th').length ||
+          dataRows[0]?.children.length ||
+          1;
+        const emptyRow = document.createElement('tr');
+        emptyRow.setAttribute('data-live-search-empty', '1');
+        const td = document.createElement('td');
+        td.colSpan = colCount;
+        td.style.textAlign = 'center';
+        td.style.padding = '28px 16px';
+        td.style.color = 'var(--muted)';
+        td.style.fontSize = '13px';
+        td.textContent = `Tidak ada hasil yang cocok untuk "${rawQuery.trim()}".`;
+        emptyRow.appendChild(td);
+        tbody.appendChild(emptyRow);
+      }
+    };
+
     const buildRequestUrl = () => {
-      const actionUrl = new URL(form.getAttribute('action') || window.location.href, window.location.origin);
+      const actionUrl = new URL(
+        form.getAttribute('action') || window.location.href,
+        window.location.origin
+      );
       const params = new URLSearchParams();
       const formData = new FormData(form);
 
@@ -1410,7 +1472,7 @@ function initLiveFilterSearch() {
       return actionUrl.toString();
     };
 
-    const runLiveSearch = async () => {
+    const runServerSearch = async () => {
       const nextUrl = buildRequestUrl();
       if (nextUrl === lastRequestedUrl) return;
       lastRequestedUrl = nextUrl;
@@ -1420,9 +1482,6 @@ function initLiveFilterSearch() {
       }
       activeController = new AbortController();
 
-      targetPanel.style.transition = 'opacity 120ms ease';
-      targetPanel.style.opacity = '0.6';
-
       try {
         const response = await fetch(nextUrl, {
           method: 'GET',
@@ -1430,21 +1489,18 @@ function initLiveFilterSearch() {
           signal: activeController.signal,
         });
 
-        if (!response.ok) {
-          throw new Error('HTTP ' + response.status);
-        }
+        if (!response.ok) return;
 
         const html = await response.text();
         const doc = new DOMParser().parseFromString(html, 'text/html');
         const nextPanels = Array.from(doc.querySelectorAll('.table-panel'));
         const nextPanel = nextPanels[panelIndex] || nextPanels[0];
 
-        if (!nextPanel) {
-          form.submit();
-          return;
-        }
+        if (!nextPanel) return;
 
         targetPanel.innerHTML = nextPanel.innerHTML;
+        // Re-apply client filter against the latest input value in case user kept typing
+        applyClientFilter(searchInput.value);
 
         if (sectionHeaderHeading && headingIndex >= 0) {
           const nextHeadings = Array.from(doc.querySelectorAll('.section-header h2'));
@@ -1453,30 +1509,57 @@ function initLiveFilterSearch() {
           }
         }
 
+        if ((searchInput.value || '').trim() === '' && !hasPagination()) {
+          needsServerFetch = false;
+        }
+
         window.history.replaceState(null, '', nextUrl);
       } catch (err) {
         if (err?.name === 'AbortError') return;
         lastRequestedUrl = null;
-        form.submit();
-      } finally {
-        targetPanel.style.opacity = '';
       }
     };
 
-    searchInput.addEventListener('input', () => {
-      clearTimeout(debounceTimer);
-      debounceTimer = setTimeout(runLiveSearch, 200);
-    });
+    const handleInstantSearch = () => {
+      // 1. Instant 0ms client-side filter (zero lag!)
+      applyClientFilter(searchInput.value);
+
+      // 2. Only hit the server if pagination or initial server-filtered state requires it
+      if (needsServerFetch || hasPagination()) {
+        clearTimeout(debounceTimer);
+        debounceTimer = setTimeout(runServerSearch, 450);
+      }
+    };
+
+    searchInput.addEventListener('input', handleInstantSearch);
 
     searchInput.addEventListener('search', () => {
-      clearTimeout(debounceTimer);
-      runLiveSearch();
+      applyClientFilter(searchInput.value);
+      if (needsServerFetch || hasPagination()) {
+        clearTimeout(debounceTimer);
+        runServerSearch();
+      }
+    });
+
+    // Prevent Enter from reloading the page or clearing typed search text
+    searchInput.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        applyClientFilter(searchInput.value);
+        if (needsServerFetch || hasPagination()) {
+          clearTimeout(debounceTimer);
+          runServerSearch();
+        }
+      }
     });
 
     form.addEventListener('submit', (event) => {
       event.preventDefault();
-      clearTimeout(debounceTimer);
-      runLiveSearch();
+      applyClientFilter(searchInput.value);
+      if (needsServerFetch || hasPagination()) {
+        clearTimeout(debounceTimer);
+        runServerSearch();
+      }
     });
   });
 }
