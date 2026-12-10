@@ -13,7 +13,6 @@ use App\Models\Website;
 use App\Services\AiDiagnosisService;
 use App\Services\GoogleSearchConsoleService;
 use App\Services\SeoIndexingService;
-use App\Services\SerperSearchService;
 use App\Support\MonitorFormat;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\JsonResponse;
@@ -26,8 +25,7 @@ class SeoIndexingController extends Controller
 {
     public function __construct(
         protected SeoIndexingService $seoIndexingService,
-        protected GoogleSearchConsoleService $gscService,
-        protected SerperSearchService $serperService
+        protected GoogleSearchConsoleService $gscService
     ) {}
 
     public function index(Request $request): View
@@ -117,8 +115,8 @@ class SeoIndexingController extends Controller
 
         $websites = Website::query()->orderBy('name')->get(['id', 'name', 'url']);
         $serpConfig = [
-            'configured' => $this->serperService->isConfigured(),
-            'provider' => $this->serperService->activeProvider(),
+            'configured' => false,
+            'provider' => null,
         ];
         $filters = [
             'search' => $search,
@@ -418,25 +416,11 @@ class SeoIndexingController extends Controller
 
     public function testSerp(Request $request): JsonResponse|RedirectResponse
     {
-        $validated = $request->validate([
-            'url' => ['required', 'url'],
-        ]);
+        $msg = 'Fitur SERP API (Serper/SerpApi) sudah dinonaktifkan. Gunakan Audit Teknis atau Google Search Console (GSC).';
 
-        $result = $this->serperService->checkSiteIndex((string) $validated['url']);
-
-        if ($request->expectsJson()) {
-            return response()->json($result, $result['ok'] ? 200 : 422);
-        }
-
-        if (! $result['ok']) {
-            return back()->with('error', $result['error'] ?: 'Uji SERP API gagal.');
-        }
-
-        $msg = $result['found']
-            ? sprintf('Indikatif SERP (%s): URL ditemukan pada posisi #%s (%s).', strtoupper($result['provider']), (string) ($result['position'] ?? '?'), $result['query'])
-            : sprintf('Indikatif SERP (%s): URL belum muncul pada %s (bukan verifikasi resmi GSC).', strtoupper($result['provider']), $result['query']);
-
-        return back()->with('success', $msg);
+        return $request->expectsJson()
+            ? response()->json(['ok' => false, 'error' => $msg], 410)
+            : back()->with('error', $msg);
     }
 
     public function export(Request $request): StreamedResponse

@@ -18,7 +18,6 @@ use App\Services\GoogleSearchConsoleService;
 use App\Services\IncidentService;
 use App\Services\SeoIndexingService;
 use App\Services\SeoUrlDiscoveryService;
-use App\Services\SerperSearchService;
 use App\Services\VpsMonitorService;
 use App\Services\WebsiteMonitorService;
 use App\Support\MonitorFormat;
@@ -40,7 +39,6 @@ class WebsiteController extends Controller
         protected IncidentService $incidentService,
         protected SeoIndexingService $seoIndexingService,
         protected GoogleSearchConsoleService $gscService,
-        protected SerperSearchService $serperService,
         protected CoreWebVitalsService $cwvService,
         ?SeoUrlDiscoveryService $seoUrlDiscoveryService = null
     ) {
@@ -196,8 +194,6 @@ class WebsiteController extends Controller
         ];
 
         $serpConfig = [
-            'configured' => $this->serperService->isConfigured(),
-            'provider' => $this->serperService->activeProvider(),
             'pagespeed_configured' => $this->cwvService->isApiKeyConfigured(),
         ];
 

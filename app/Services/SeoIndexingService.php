@@ -25,7 +25,6 @@ class SeoIndexingService
     public function __construct(
         protected SeoTechnicalAuditService $technicalAuditService,
         protected GoogleSearchConsoleService $gscService,
-        protected SerperSearchService $serperService,
         protected FonnteService $fonnteService,
         protected IncidentService $incidentService,
         ?RobotsAndAiCrawlerService $robotsService = null,
@@ -683,85 +682,7 @@ class SeoIndexingService
             ];
         }
 
-        // Branch 3: SERP API (Indicative site:)
-        if ($methodUsed === 'serper' && $serpResult !== null) {
-            $providerLabel = strtoupper((string) ($serpResult['provider'] ?? 'SERP'));
-
-            if (($serpResult['ok'] ?? false) !== true) {
-                $apiError = (string) ($serpResult['error'] ?? 'Gagal menghubungi SERP API.');
-                $fallbackStatus = $previousStatus === 'pending' || $previousStatus === '' ? 'pending' : $previousStatus;
-
-                return [
-                    'index_status' => $fallbackStatus,
-                    'is_indexable' => true,
-                    'canonical_matches' => true,
-                    'canonical_url' => $canonicalUrl,
-                    'last_verdict' => $lastVerdict,
-                    'coverage_state' => 'Error SERP API',
-                    'blocking_reason' => mb_substr($apiError, 0, 250),
-                    'last_crawl_time' => $lastCrawlTime,
-                    'diagnosis_summary' => 'Pra-audit teknis lulus (200 OK, indexable), namun cek Indikatif SERP gagal: '.$apiError,
-                    'recommended_action' => 'Periksa kuota dan validitas SERPER_API_KEY / SERPAPI_KEY di file .env.',
-                ];
-            }
-
-            if (($serpResult['found'] ?? false) === true) {
-                $positionText = $serpResult['position'] !== null ? ' (posisi #'.$serpResult['position'].')' : '';
-                $summary = sprintf(
-                    'Indikatif SERP (%s site:)%s: URL ditemukan pada hasil pencarian organic. Bukan verifikasi resmi Google Search Console.',
-                    $providerLabel,
-                    $positionText
-                );
-                if ($metadataSuffix !== '') {
-                    $summary .= ' '.$metadataSuffix;
-                }
-
-                return [
-                    'index_status' => 'indexed',
-                    'is_indexable' => true,
-                    'canonical_matches' => true,
-                    'canonical_url' => $canonicalUrl,
-                    'last_verdict' => 'SERP_FOUND',
-                    'coverage_state' => 'Indikatif SERP (site:): Ditemukan di hasil organic',
-                    'blocking_reason' => null,
-                    'last_crawl_time' => $lastCrawlTime,
-                    'diagnosis_summary' => $summary,
-                    'recommended_action' => 'Aman (indikatif SERP). Untuk kepastian crawl & coverage resmi, hubungkan Google Search Console Service Account JSON.',
-                ];
-            }
-
-            $wasPreviouslyIndexed = $previousStatus === 'indexed' || $previousStatus === 'deindexed';
-            $nextStatus = $wasPreviouslyIndexed ? 'deindexed' : 'not_indexed_yet';
-
-            $summary = $nextStatus === 'deindexed'
-                ? sprintf(
-                    'DE-INDEX INDIKATIF SERP (%s site:): URL sebelumnya terindeks namun tidak ditemukan lagi di hasil organic (bukan verifikasi resmi GSC).',
-                    $providerLabel
-                )
-                : sprintf(
-                    'Teknis 100%% valid (200 OK, indexable). Indikatif SERP (%s site:) belum menemukan URL di hasil organic (bukan verifikasi resmi GSC).',
-                    $providerLabel
-                );
-
-            if ($metadataSuffix !== '') {
-                $summary .= ' '.$metadataSuffix;
-            }
-
-            return [
-                'index_status' => $nextStatus,
-                'is_indexable' => true,
-                'canonical_matches' => true,
-                'canonical_url' => $canonicalUrl,
-                'last_verdict' => 'SERP_NOT_FOUND',
-                'coverage_state' => 'Indikatif SERP (site:): Tidak ditemukan di hasil organic',
-                'blocking_reason' => null,
-                'last_crawl_time' => $lastCrawlTime,
-                'diagnosis_summary' => $summary,
-                'recommended_action' => $this->buildNotIndexedAdvice(null, (bool) ($audit['in_sitemap'] ?? $seoUrl->in_sitemap), $nextStatus === 'deindexed'),
-            ];
-        }
-
-        // Branch 4: Technical audit only (GSC not configured or skipped) -> Indexable (Teknis OK)
+        // Branch 3: Technical audit only (GSC not configured or skipped) -> Indexable (Teknis OK)
         $fallbackStatus = $previousStatus === 'indexed' ? 'indexed' : 'indexable';
 
         $summary = 'Pra-audit teknis lulus (200 OK, bebas noindex/robots, canonical valid). Hubungkan GSC untuk status live Google.';
@@ -817,7 +738,6 @@ class SeoIndexingService
             'URL: '.$seoUrl->url,
             'Metode: '.match ($check->method_used) {
                 'gsc_api' => 'GSC URL Inspection API (Resmi)',
-                'serper' => 'SERP API Indikatif (site:)',
                 default => 'Pra-Audit Teknis HTTP/HTML',
             },
             'HTTP Status: '.($check->http_status ?? 'Timeout / Error'),

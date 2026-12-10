@@ -9,7 +9,6 @@ use App\Services\GoogleSearchConsoleService;
 use App\Services\IncidentService;
 use App\Services\SeoIndexingService;
 use App\Services\SeoTechnicalAuditService;
-use App\Services\SerperSearchService;
 use Mockery;
 use Tests\TestCase;
 
@@ -20,7 +19,6 @@ class SeoDecisionTreeTest extends TestCase
         return new SeoIndexingService(
             new SeoTechnicalAuditService,
             new GoogleSearchConsoleService,
-            new SerperSearchService,
             $fonnteService ?? new FonnteService,
             new IncidentService($fonnteService ?? new FonnteService)
         );
@@ -129,33 +127,6 @@ class SeoDecisionTreeTest extends TestCase
         $this->assertSame('indexed', $decision['index_status']);
         $this->assertStringContainsString('gagal', $decision['diagnosis_summary']);
         $this->assertStringContainsString('2.000/hari', $decision['recommended_action']);
-    }
-
-    public function test_marks_serp_result_explicitly_as_indicative(): void
-    {
-        $service = $this->makeService();
-        $url = (new SeoUrl)->forceFill([
-            'id' => 4,
-            'url' => 'https://ardata.example.com/jasa',
-            'index_status' => 'pending',
-            'in_sitemap' => false,
-        ]);
-
-        $serpMissing = [
-            'ok' => true,
-            'provider' => 'serper',
-            'found' => false,
-            'is_indicative' => true,
-            'query' => 'site:https://ardata.example.com/jasa',
-            'position' => null,
-            'error' => null,
-        ];
-
-        $decision = $service->evaluateIndexDiagnosis($url, $this->baseCleanAudit(), null, $serpMissing, 'serper');
-
-        $this->assertSame('not_indexed_yet', $decision['index_status']);
-        $this->assertStringContainsString('Indikatif SERP', $decision['coverage_state']);
-        $this->assertStringContainsString('bukan verifikasi resmi GSC', $decision['diagnosis_summary']);
     }
 
     public function test_fonnte_alert_fires_only_on_critical_transitions(): void

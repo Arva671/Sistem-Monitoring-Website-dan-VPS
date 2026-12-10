@@ -60,7 +60,6 @@ class SeoAlertService
             'URL: '.$seoUrl->url,
             'Metode: '.match ($check->method_used) {
                 'gsc_api' => 'GSC URL Inspection API (Resmi)',
-                'serper' => 'SERP API Indikatif (site:)',
                 default => 'Pra-Audit Teknis HTTP/HTML',
             },
             'HTTP Status: '.($check->http_status ?? 'Timeout / Error'),

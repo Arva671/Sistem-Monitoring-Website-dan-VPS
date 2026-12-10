@@ -5,7 +5,6 @@ namespace Tests\Unit;
 use App\Models\SeoProperty;
 use App\Services\GoogleSearchConsoleService;
 use App\Services\SeoTechnicalAuditService;
-use App\Services\SerperSearchService;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
@@ -171,39 +170,6 @@ XML;
         $this->assertFalse($audit['is_indexable']);
         $this->assertSame('Penawaran', $audit['title']);
         $this->assertTrue($audit['has_meta_description']);
-    }
-
-    public function test_serper_search_service_normalizes_urls_without_subpage_false_positives(): void
-    {
-        $service = new SerperSearchService;
-
-        $this->assertTrue($service->urlsMatchForSerp(
-            'https://ardata.example.com/jasa-seo',
-            'http://www.ardata.example.com/jasa-seo/'
-        ));
-        $this->assertFalse($service->urlsMatchForSerp(
-            'https://ardata.example.com/jasa-seo',
-            'https://ardata.example.com/jasa-seo/paket-bisnis'
-        ));
-
-        config()->set('services.serper.key', 'serper-test-key');
-        config()->set('services.serpapi.key', '');
-
-        Http::fake([
-            'https://google.serper.dev/search' => Http::response([
-                'organic' => [
-                    ['position' => 1, 'title' => 'Subpage Lain', 'link' => 'https://ardata.example.com/jasa-seo/lain'],
-                    ['position' => 2, 'title' => 'Target Tepat', 'link' => 'https://www.ardata.example.com/jasa-seo/'],
-                ],
-            ], 200),
-        ]);
-
-        $result = $service->checkSiteIndex('https://ardata.example.com/jasa-seo');
-        $this->assertTrue($result['ok']);
-        $this->assertTrue($result['found']);
-        $this->assertTrue($result['is_indicative']);
-        $this->assertSame('serper', $result['provider']);
-        $this->assertSame(2, $result['position']);
     }
 
     public function test_gsc_service_signs_jwt_parses_response_and_handles_403_429(): void
