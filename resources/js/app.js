@@ -1363,9 +1363,12 @@ window.Alpine = Alpine;
 Alpine.start();
 
 /**
- * Enable instant 0ms live-search (without pressing Enter, zero lag on Vercel)
- * on all filter-bar search inputs across Websites, Error Logs, Notifications,
- * and SEO & Live Indexing pages.
+ * Enable live-search (without pressing Enter) on all filter-bar search inputs
+ * across Websites, Error Logs, Notifications, and SEO & Live Indexing pages.
+ *
+ * - Non-paginated tables (all rows already in DOM): 0ms instant client-side filtering.
+ * - Paginated tables (e.g. 284 websites across 12 pages): snappy 150ms debounced
+ *   server search with in-memory response cache and NO false "Tidak ada hasil" flash.
  */
 function initLiveFilterSearch() {
   const forms = Array.from(document.querySelectorAll('form.filter-bar'));
@@ -1390,15 +1393,22 @@ function initLiveFilterSearch() {
       : [];
     const headingIndex = sectionHeaderHeading ? allHeadings.indexOf(sectionHeaderHeading) : -1;
 
-    // Detect if server already pre-filtered rows or if table has multiple pages
     const initialSearchVal = (searchInput.value || '').trim();
-    const hasPagination = () =>
+    const isPaginatedPage =
+      initialSearchVal !== '' ||
       Boolean(targetPanel.querySelector('a[href*="page="], .pagination, .pagination-controls'));
-    let needsServerFetch = initialSearchVal !== '' || hasPagination();
+
+    const responseCache = new Map();
+    // Seed cache with initial page HTML so clearing search is 0ms instant
+    const initialUrl = new URL(window.location.href).toString();
+    responseCache.set(initialUrl, {
+      panelHtml: targetPanel.innerHTML,
+      headingText: sectionHeaderHeading ? sectionHeaderHeading.textContent : null,
+    });
 
     let debounceTimer = null;
     let activeController = null;
-    let lastRequestedUrl = null;
+    let requestSeq = 0;
 
     const applyClientFilter = (rawQuery) => {
       const tbody = targetPanel.querySelector('tbody');
@@ -1407,7 +1417,6 @@ function initLiveFilterSearch() {
       const query = (rawQuery || '').trim().toLowerCase();
       const tokens = query === '' ? [] : query.split(/\s+/).filter(Boolean);
 
-      // Remove previous dynamic empty-state row if any
       const existingDynamicEmpty = tbody.querySelector('tr[data-live-search-empty="1"]');
       if (existingDynamicEmpty) {
         existingDynamicEmpty.remove();
@@ -1472,94 +1481,108 @@ function initLiveFilterSearch() {
       return actionUrl.toString();
     };
 
+    const applyServerSnapshot = (snapshot, nextUrl) => {
+      targetPanel.innerHTML = snapshot.panelHtml;
+      if (sectionHeaderHeading && snapshot.headingText !== null) {
+        sectionHeaderHeading.textContent = snapshot.headingText;
+      }
+      window.history.replaceState(null, '', nextUrl);
+    };
+
     const runServerSearch = async () => {
       const nextUrl = buildRequestUrl();
-      if (nextUrl === lastRequestedUrl) return;
-      lastRequestedUrl = nextUrl;
+      const mySeq = ++requestSeq;
+
+      if (responseCache.has(nextUrl)) {
+        if (activeController) activeController.abort();
+        targetPanel.style.opacity = '';
+        applyServerSnapshot(responseCache.get(nextUrl), nextUrl);
+        return;
+      }
 
       if (activeController) {
         activeController.abort();
       }
       activeController = new AbortController();
 
+      targetPanel.style.transition = 'opacity 100ms ease';
+      targetPanel.style.opacity = '0.6';
+
       try {
         const response = await fetch(nextUrl, {
           method: 'GET',
-          headers: { 'X-Requested-With': 'XMLHttpRequest' },
+          headers: {
+            'X-Requested-With': 'XMLHttpRequest',
+            'X-Live-Search': '1',
+          },
           signal: activeController.signal,
         });
 
-        if (!response.ok) return;
+        if (!response.ok || mySeq !== requestSeq) return;
 
         const html = await response.text();
+        if (mySeq !== requestSeq) return;
+
         const doc = new DOMParser().parseFromString(html, 'text/html');
         const nextPanels = Array.from(doc.querySelectorAll('.table-panel'));
         const nextPanel = nextPanels[panelIndex] || nextPanels[0];
 
         if (!nextPanel) return;
 
-        targetPanel.innerHTML = nextPanel.innerHTML;
-        // Re-apply client filter against the latest input value in case user kept typing
-        applyClientFilter(searchInput.value);
-
+        let nextHeadingText = null;
         if (sectionHeaderHeading && headingIndex >= 0) {
           const nextHeadings = Array.from(doc.querySelectorAll('.section-header h2'));
           if (nextHeadings[headingIndex]) {
-            sectionHeaderHeading.textContent = nextHeadings[headingIndex].textContent;
+            nextHeadingText = nextHeadings[headingIndex].textContent;
           }
         }
 
-        if ((searchInput.value || '').trim() === '' && !hasPagination()) {
-          needsServerFetch = false;
-        }
-
-        window.history.replaceState(null, '', nextUrl);
+        const snapshot = {
+          panelHtml: nextPanel.innerHTML,
+          headingText: nextHeadingText,
+        };
+        responseCache.set(nextUrl, snapshot);
+        applyServerSnapshot(snapshot, nextUrl);
       } catch (err) {
         if (err?.name === 'AbortError') return;
-        lastRequestedUrl = null;
+      } finally {
+        if (mySeq === requestSeq) {
+          targetPanel.style.opacity = '';
+        }
       }
     };
 
-    const handleInstantSearch = () => {
-      // 1. Instant 0ms client-side filter (zero lag!)
-      applyClientFilter(searchInput.value);
-
-      // 2. Only hit the server if pagination or initial server-filtered state requires it
-      if (needsServerFetch || hasPagination()) {
-        clearTimeout(debounceTimer);
-        debounceTimer = setTimeout(runServerSearch, 450);
+    const triggerSearch = (immediate = false) => {
+      if (!isPaginatedPage) {
+        // All rows are in the DOM -> 0ms instant client-side filter!
+        applyClientFilter(searchInput.value);
+        return;
       }
-    };
 
-    searchInput.addEventListener('input', handleInstantSearch);
-
-    searchInput.addEventListener('search', () => {
-      applyClientFilter(searchInput.value);
-      if (needsServerFetch || hasPagination()) {
-        clearTimeout(debounceTimer);
+      // Paginated table (e.g. 284 websites): search across ALL pages via server,
+      // never flash a false "Tidak ada hasil" from Page 1 only!
+      clearTimeout(debounceTimer);
+      if (immediate) {
         runServerSearch();
+      } else {
+        debounceTimer = setTimeout(runServerSearch, 150);
       }
-    });
+    };
+
+    searchInput.addEventListener('input', () => triggerSearch(false));
+    searchInput.addEventListener('search', () => triggerSearch(true));
 
     // Prevent Enter from reloading the page or clearing typed search text
     searchInput.addEventListener('keydown', (event) => {
       if (event.key === 'Enter') {
         event.preventDefault();
-        applyClientFilter(searchInput.value);
-        if (needsServerFetch || hasPagination()) {
-          clearTimeout(debounceTimer);
-          runServerSearch();
-        }
+        triggerSearch(true);
       }
     });
 
     form.addEventListener('submit', (event) => {
       event.preventDefault();
-      applyClientFilter(searchInput.value);
-      if (needsServerFetch || hasPagination()) {
-        clearTimeout(debounceTimer);
-        runServerSearch();
-      }
+      triggerSearch(true);
     });
   });
 }
