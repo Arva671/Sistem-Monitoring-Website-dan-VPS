@@ -1194,31 +1194,57 @@
                     </div>
 
                     <div
+                        class="modal-overlay"
+                        style="z-index: 80;"
                         x-show="confirmResetBatchModal"
                         x-cloak
+                        x-transition.opacity.duration.150ms
                         role="alertdialog"
-                        aria-live="assertive"
-                        style="display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 10px 12px; border-radius: 10px; background: #fff7ed; border: 1px solid #fdba74; font-size: 12px;"
+                        aria-modal="true"
+                        aria-labelledby="reset-batch-modal-title"
+                        @click.self="confirmResetBatchModal = false"
+                        @keydown.escape.window="if (confirmResetBatchModal) confirmResetBatchModal = false"
                     >
-                        <div style="color: #9a3412;">
-                            <strong style="display: block;">Konfirmasi Reset: Ngulang Cek dari No. 1 (Awal)?</strong>
-                            <span x-text="'Semua ' + Number(urlPopupSummary.total || 0) + ' URL akan dicek ulang dari awal (nomor 1).'"></span>
-                        </div>
-                        <div style="display: flex; gap: 8px;">
-                            <button
-                                type="button"
-                                class="button button-ghost seo-btn-sm"
-                                @click="confirmResetBatchModal = false"
-                            >
-                                Batal
-                            </button>
-                            <button
-                                type="button"
-                                class="button button-primary seo-btn-sm"
-                                @click="confirmResetAndStartBatch()"
-                            >
-                                Ya, Reset &amp; Mulai dari Awal
-                            </button>
+                        <div class="modal-card" style="max-width: 440px;">
+                            <header class="modal-header">
+                                <div class="modal-title-group">
+                                    <h2 id="reset-batch-modal-title" style="color: #9a3412;">Konfirmasi Reset Cek URL</h2>
+                                    <p>Ngulang pengecekan dari No. 1 (Awal)?</p>
+                                </div>
+                                <button
+                                    type="button"
+                                    class="icon-button"
+                                    aria-label="Tutup konfirmasi"
+                                    @click="confirmResetBatchModal = false"
+                                >
+                                    <svg aria-hidden="true" class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                                        <path d="m6 6 12 12M18 6 6 18"></path>
+                                    </svg>
+                                </button>
+                            </header>
+
+                            <div class="modal-body" style="padding: 16px 20px;">
+                                <p style="margin: 0; font-size: 13.5px; color: var(--ink-muted); line-height: 1.55;">
+                                    Semua <strong style="color: var(--ink);" x-text="Number(urlPopupSummary.total || 0)"></strong> URL akan dicek ulang dari awal (nomor 1). Progres pengecekan sebelumnya akan di-reset.
+                                </p>
+                            </div>
+
+                            <footer class="modal-footer" style="display: flex; justify-content: flex-end; gap: 8px; padding: 12px 20px; border-top: 1px solid var(--line);">
+                                <button
+                                    type="button"
+                                    class="button button-ghost"
+                                    @click="confirmResetBatchModal = false"
+                                >
+                                    Batal
+                                </button>
+                                <button
+                                    type="button"
+                                    class="button button-primary"
+                                    @click="confirmResetAndStartBatch()"
+                                >
+                                    Ya, Reset &amp; Mulai dari Awal
+                                </button>
+                            </footer>
                         </div>
                     </div>
 
