@@ -48,7 +48,7 @@ class WebsiteResource extends JsonResource
             : null;
         $sitemapRemovedCount = ($seoProp && $seoProp->relationLoaded('urls'))
             ? $seoProp->urls->where('is_removed_from_sitemap', true)->count()
-            : 0;
+            : (int) ($seoProp?->sitemap_removed_count ?? 0);
 
         return [
             'id' => $this->id,
@@ -85,7 +85,9 @@ class WebsiteResource extends JsonResource
             'gsc_client_email' => $gscClientEmail,
             'daily_gsc_quota_used' => $seoProp ? (int) $seoProp->daily_gsc_quota_used : 0,
             'remaining_gsc_quota' => $seoProp ? $seoProp->remainingDailyGscQuota() : 2000,
-            'seo_urls_count' => $seoProp && $seoProp->relationLoaded('urls') ? $seoProp->urls->count() : 0,
+            'seo_urls_count' => $seoProp && $seoProp->relationLoaded('urls')
+                ? $seoProp->urls->count()
+                : (int) ($seoProp?->urls_count ?? 0),
             'monitor_cwv' => (bool) ($seoProp?->monitor_cwv ?? false),
             'cwv_mobile_score' => $latestMobileCwv?->performance_score,
             'cwv_mobile_status' => $latestMobileCwv?->overall_status,

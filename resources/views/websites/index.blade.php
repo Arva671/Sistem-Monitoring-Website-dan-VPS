@@ -150,10 +150,26 @@
                         <path d="m6.5 9 5.5 5.5L17.5 9"></path>
                     </svg>
                 </span>
+
+                <span class="select-wrap">
+                    <select
+                        name="per_page"
+                        aria-label="Tampilkan per halaman"
+                        onchange="this.form.submit()"
+                    >
+                        <option value="25" @selected(($filters['per_page'] ?? '25') === '25')>25 / halaman</option>
+                        <option value="50" @selected(($filters['per_page'] ?? '25') === '50')>50 / halaman</option>
+                        <option value="100" @selected(($filters['per_page'] ?? '25') === '100')>100 / halaman</option>
+                        <option value="all" @selected(($filters['per_page'] ?? '25') === 'all')>Semua ({{ $meta['total'] }})</option>
+                    </select>
+                    <svg aria-hidden="true" class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="m6.5 9 5.5 5.5L17.5 9"></path>
+                    </svg>
+                </span>
             </form>
 
             <div class="panel table-panel">
-                <div class="table-scroll">
+                <div class="table-scroll" @if(($filters['per_page'] ?? '25') === 'all') style="max-height: 75vh; overflow-y: auto;" @endif>
                     <table class="website-table">
                     <colgroup>
                         <col style="width: 21%;" />
@@ -177,7 +193,7 @@
                     </thead>
                     <tbody>
                         @forelse($websites as $website)
-                            <tr>
+                            <tr style="content-visibility: auto; contain-intrinsic-size: auto 72px;">
                                 <td>
                                     <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
                                         <strong>{{ $website['name'] }}</strong>

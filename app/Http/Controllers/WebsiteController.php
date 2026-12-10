@@ -48,11 +48,23 @@ class WebsiteController extends Controller
 
     public function index(Request $request): View
     {
+        $perPageParam = $request->string('per_page')->toString();
+        $allowedPerPage = ['25', '50', '100', 'all'];
+        if (! in_array($perPageParam, $allowedPerPage, true)) {
+            $perPageParam = '25';
+        }
+        $perPage = $perPageParam === 'all' ? 1000 : (int) $perPageParam;
+
         $query = Website::query()
             ->with([
-                'seoProperty.urls.latestCheck',
-                'seoProperty.gscDailyMetrics',
-                'seoProperty.cwvChecks',
+                'seoProperty' => function ($q): void {
+                    $q->withCount([
+                        'urls',
+                        'urls as sitemap_removed_count' => fn ($uq) => $uq->where('is_removed_from_sitemap', true),
+                    ])->with([
+                        'cwvChecks' => fn ($cq) => $cq->where('strategy', 'mobile')->latest('checked_at'),
+                    ]);
+                },
             ])
             ->orderByDesc('created_at')
             ->orderByDesc('id');
@@ -95,7 +107,7 @@ class WebsiteController extends Controller
             });
         }
 
-        $paginator = $query->paginate(1000)->withQueryString();
+        $paginator = $query->paginate($perPage)->withQueryString();
         $websiteModels = $paginator->getCollection();
         $websites = WebsiteResource::collection($websiteModels)->resolve();
         $websiteModelsById = $websiteModels->keyBy('id');
@@ -122,7 +134,7 @@ class WebsiteController extends Controller
         foreach ($websites as $website) {
             $wid = $website['id'];
             $model = $websiteModelsById->get($wid);
-            $seoDetail = $model ? $this->buildSeoDetailPayload($model) : null;
+            $seoDetail = ($perPageParam !== 'all' && $model) ? $this->buildSeoDetailPayload($model) : null;
 
             if (isset($latestLogsByWebsite[$wid])) {
                 $debugPayloads[$wid] = array_merge($latestLogsByWebsite[$wid], [
@@ -173,6 +185,7 @@ class WebsiteController extends Controller
             'search' => $search,
             'category' => $category,
             'status' => $status,
+            'per_page' => $perPageParam,
         ];
 
         $meta = [
