@@ -54,9 +54,9 @@ class SeoUrlDiscoveryService
      *     message: string
      * }
      */
-    public function discoverForWebsite(Website $website, int $maxUrls = 100): array
+    public function discoverForWebsite(Website $website, int $maxUrls = 2000): array
     {
-        $maxUrls = max(10, min(150, $maxUrls));
+        $maxUrls = max(10, min(5000, $maxUrls));
         $targetUrl = trim((string) $website->url);
         $origin = $this->extractOrigin($targetUrl);
         $baseHost = $this->normalizeHost($targetUrl);
@@ -121,15 +121,21 @@ class SeoUrlDiscoveryService
         $imported = 0;
         $updated = 0;
         $source = $layer;
+        $now = now();
+
+        $existingByHash = SeoUrl::query()
+            ->where('seo_property_id', $property->id)
+            ->get()
+            ->keyBy('url_hash');
+
+        $toInsert = [];
 
         foreach (array_slice(array_values($candidates), 0, $maxUrls) as $item) {
             $normalizedUrl = SeoUrl::normalizeStoredUrl($item['url']);
             $urlHash = SeoUrl::makeUrlHash($normalizedUrl);
 
-            $existing = SeoUrl::query()
-                ->where('seo_property_id', $property->id)
-                ->where('url_hash', $urlHash)
-                ->first();
+            /** @var SeoUrl|null $existing */
+            $existing = $existingByHash->get($urlHash);
 
             if ($existing) {
                 $patch = [];
@@ -151,7 +157,11 @@ class SeoUrlDiscoveryService
                 continue;
             }
 
-            SeoUrl::query()->create([
+            if (isset($toInsert[$urlHash])) {
+                continue;
+            }
+
+            $toInsert[$urlHash] = [
                 'seo_property_id' => $property->id,
                 'url' => $normalizedUrl,
                 'url_hash' => $urlHash,
@@ -162,8 +172,16 @@ class SeoUrlDiscoveryService
                 'is_removed_from_sitemap' => false,
                 'sitemap_lastmod' => $item['lastmod'] ?? null,
                 'sitemap_priority' => $item['priority'] ?? null,
-            ]);
+                'created_at' => $now,
+                'updated_at' => $now,
+            ];
             $imported++;
+        }
+
+        if ($toInsert !== []) {
+            foreach (array_chunk(array_values($toInsert), 200) as $chunk) {
+                SeoUrl::query()->insert($chunk);
+            }
         }
 
         $propertyPatch = ['last_synced_at' => now()];
