@@ -68,6 +68,55 @@ class SeoUrlDiscoveryTest extends TestCase
             || str_contains($req->url(), 'tag-sitemap.xml'));
     }
 
+    public function test_direct_sitemap_url_with_relative_loc_and_boundary_safe_subsitemap_filter(): void
+    {
+        $website = Website::query()->create([
+            'name' => 'Airline Demo',
+            'url' => 'https://www.airline.example.com/en-ae/sitemap.xml',
+            'check_category' => 'live_and_indexing',
+            'check_interval_minutes' => 60,
+            'is_active' => true,
+        ]);
+
+        Http::fake([
+            'https://www.airline.example.com/robots.txt' => Http::response('Not found', 404),
+            'https://www.airline.example.com/en-ae/sitemap.xml' => Http::response(
+                '<?xml version="1.0" encoding="UTF-8"?><sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+                .'<script src="chrome-extension://abc/frames.js"/>'
+                .'<sitemap><loc>/en-ae/heritage-sitemap.xml</loc></sitemap>'
+                .'<sitemap><loc>https://www.airline.example.com/en-ae/tag-sitemap.xml</loc></sitemap>'
+                .'</sitemapindex>',
+                200
+            ),
+            'https://www.airline.example.com/en-ae/heritage-sitemap.xml' => Http::response(
+                '<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+                .'<url><loc>/content/airline/en-ae.html</loc></url>'
+                .'<url><loc>https://www.airline.example.com/en-ae/destinations/krabi</loc></url>'
+                .'<url><loc>https://www.airline.example.com/en-ae/baggage</loc></url>'
+                .'</urlset>',
+                200
+            ),
+        ]);
+
+        $this->postJson(route('websites.discover-urls', $website))
+            ->assertOk()
+            ->assertJsonPath('layer', 'sitemap');
+
+        $property = SeoProperty::query()->where('website_id', $website->id)->firstOrFail();
+        $storedUrls = SeoUrl::query()->where('seo_property_id', $property->id)->pluck('url')->all();
+
+        $this->assertSame('https://www.airline.example.com/en-ae/sitemap.xml', $property->sitemap_url);
+        $this->assertContains('https://www.airline.example.com/en-ae/', $storedUrls);
+        $this->assertContains('https://www.airline.example.com/content/airline/en-ae.html', $storedUrls);
+        $this->assertContains('https://www.airline.example.com/en-ae/destinations/krabi', $storedUrls);
+        $this->assertContains('https://www.airline.example.com/en-ae/baggage', $storedUrls);
+        foreach ($storedUrls as $stored) {
+            $this->assertStringNotContainsString('.xml', $stored);
+        }
+
+        Http::assertNotSent(fn ($req) => str_contains($req->url(), 'tag-sitemap.xml'));
+    }
+
     public function test_layer_2_wordpress_rest_api_fallback_when_no_sitemap_exists(): void
     {
         $website = Website::query()->create([

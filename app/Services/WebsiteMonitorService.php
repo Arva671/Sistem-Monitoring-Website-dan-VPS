@@ -5,9 +5,9 @@ namespace App\Services;
 use App\Models\ErrorLog;
 use App\Models\MonitoringLog;
 use App\Models\Website;
+use App\Support\MonitorHttp;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Carbon;
-use Illuminate\Support\Facades\Http;
 use Symfony\Component\HttpFoundation\Response as SymfonyResponse;
 use Throwable;
 
@@ -334,14 +334,8 @@ class WebsiteMonitorService
 
         try {
             while ($hop <= $maxSameHostHops) {
-                $response = Http::timeout(12)
-                    ->connectTimeout(7)
+                $response = MonitorHttp::browser(12, 7)
                     ->withoutRedirecting()
-                    ->withoutVerifying()
-                    ->withHeaders([
-                        'User-Agent' => 'ArdataMonitor/1.0 (+PT Ardata Media Monitoring)',
-                        'Accept' => 'text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8',
-                    ])
                     ->get($currentUrl);
 
                 $responseTimeMs = (int) round((hrtime(true) - $startNs) / 1_000_000);
@@ -574,15 +568,9 @@ class WebsiteMonitorService
         $startNs = hrtime(true);
 
         try {
-            $response = Http::timeout(10)
-                ->connectTimeout(5)
-                ->withoutVerifying()
+            $response = MonitorHttp::browser(10, 5)
                 ->withOptions([
                     'allow_redirects' => ['max' => 5],
-                ])
-                ->withHeaders([
-                    'User-Agent' => 'ArdataMonitor/1.0 (+PT Ardata Media Semantic Guard)',
-                    'Accept' => 'text/html,application/xhtml+xml,*/*;q=0.8',
                 ])
                 ->get($targetUrl);
 
@@ -748,14 +736,8 @@ class WebsiteMonitorService
                 'password' => $website->safeDummyPassword(),
             ];
 
-            $response = Http::timeout(12)
-                ->connectTimeout(7)
+            $response = MonitorHttp::json(12, 7)
                 ->withoutRedirecting()
-                ->withoutVerifying()
-                ->withHeaders([
-                    'User-Agent' => 'ArdataMonitor/1.0 (+PT Ardata Media System Auth Probe)',
-                    'Accept' => 'application/json, text/html;q=0.8',
-                ])
                 ->post($endpoint, $payload);
 
             $elapsedMs = (int) round((hrtime(true) - $loginStartNs) / 1_000_000);
@@ -1005,20 +987,14 @@ class WebsiteMonitorService
     public function detectTechStackForUrl(string $url): ?string
     {
         try {
-            $response = Http::timeout(6)
-                ->connectTimeout(4)
-                ->withoutVerifying()
-                ->withHeaders([
-                    'User-Agent' => 'ArdataMonitor/1.0 (+PT Ardata Media Tech Probe)',
-                    'Accept' => 'text/html,application/xhtml+xml,*/*;q=0.8',
-                ])
-                ->get($url);
+            $probeUrl = MonitorHttp::deriveContentHomepageUrl($url);
+            $response = MonitorHttp::browser(6, 4)->get($probeUrl);
 
             if (! $response->successful()) {
                 return null;
             }
 
-            return $this->detectTechStack($response->headers(), (string) $response->body(), $url);
+            return $this->detectTechStack($response->headers(), (string) $response->body(), $probeUrl);
         } catch (Throwable) {
             return null;
         }

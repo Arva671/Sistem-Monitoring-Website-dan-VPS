@@ -5,32 +5,30 @@ namespace App\Services;
 use App\Models\SeoProperty;
 use App\Models\SeoUrl;
 use App\Models\Website;
-use Illuminate\Support\Facades\Http;
+use App\Support\MonitorHttp;
 use Throwable;
 
 class SeoUrlDiscoveryService
 {
-    private const EXCLUDED_SUB_SITEMAP_KEYWORDS = [
-        'attachment',
-        'image',
-        'author',
-        'tag',
-        'post_tag',
-        'category',
-        'user-sitemap',
-        'video',
-    ];
+    /**
+     * Boundary-aware sub-sitemap exclusion pattern: matches taxonomy/media/author sitemaps
+     * (e.g. tag-sitemap.xml, post_tag-sitemap.xml, wp-sitemap-users-1.xml, image-sitemap.xml)
+     * without false-matching words like heritage, baggage, stage, pilgrimage, authority, or tagihan.
+     */
+    private const EXCLUDED_SUB_SITEMAP_REGEX = '/(?:^|[\/_.-])(?:attachments?|images?|videos?|authors?|post_tag|tags?|categories|category|users?|taxonom(?:y|ies))(?:[\/_.-]|\d+\.xml(?:\.gz)?$|\.xml(?:\.gz)?$|$)/i';
 
     private const EXCLUDED_ASSET_EXTENSIONS = [
         'jpg', 'jpeg', 'png', 'gif', 'webp', 'svg', 'ico', 'avif', 'bmp', 'tiff',
         'pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'csv', 'txt',
         'zip', 'rar', '7z', 'tar', 'gz', 'bz2',
         'mp4', 'mp3', 'wav', 'ogg', 'webm', 'avi', 'mov',
-        'css', 'js', 'mjs', 'map', 'json', 'xml', 'rss', 'atom',
+        'css', 'js', 'mjs', 'map', 'json', 'xml', 'xsl', 'rss', 'atom',
         'woff', 'woff2', 'ttf', 'eot', 'otf',
     ];
 
     private const EXCLUDED_PATH_REGEX = '#^/(?:wp-content(?:/|$)|wp-admin(?:/|$)|wp-login\.php$|wp-includes(?:/|$)|wp-json(?:/|$)|feed(?:/|$)|comments/feed(?:/|$)|author(?:/|$)|tag(?:/|$)|category(?:/|$)|attachment(?:/|$)|trackback(?:/|$)|cdn-cgi(?:/|$)|cgi-bin(?:/|$))|/(?:feed|trackback|embed)/?$#i';
+
+    protected ?string $discoveredSitemapUrl = null;
 
     public function __construct(
         protected SitemapWatcherService $sitemapWatcherService,
@@ -39,7 +37,7 @@ class SeoUrlDiscoveryService
 
     /**
      * Discover Post & Page URLs for a website using 3-layer fallback (stops at first layer with results):
-     * Layer 1: Smart Sitemap (robots.txt Sitemap: + standard XML sitemap paths, skipping non-content sub-sitemaps)
+     * Layer 1: Smart Sitemap (direct .xml URL, robots.txt Sitemap:, subpath & standard XML sitemaps)
      * Layer 2: WordPress REST API fallback (/wp-json/wp/v2/posts & /wp-json/wp/v2/pages)
      * Layer 3: Lightweight internal link crawler (same-domain <a href>, depth 1-2, Vercel-safe limits)
      *
@@ -57,9 +55,11 @@ class SeoUrlDiscoveryService
     public function discoverForWebsite(Website $website, int $maxUrls = 2000): array
     {
         $maxUrls = max(10, min(5000, $maxUrls));
-        $targetUrl = trim((string) $website->url);
-        $origin = $this->extractOrigin($targetUrl);
-        $baseHost = $this->normalizeHost($targetUrl);
+        $rawTargetUrl = trim((string) $website->url);
+        $directSitemapUrl = MonitorHttp::isXmlSitemapUrl($rawTargetUrl) ? $rawTargetUrl : null;
+        $contentHomeUrl = MonitorHttp::deriveContentHomepageUrl($rawTargetUrl);
+        $origin = $this->extractOrigin($rawTargetUrl);
+        $baseHost = $this->normalizeHost($rawTargetUrl);
 
         if ($origin === '' || $baseHost === '') {
             return [
@@ -75,11 +75,12 @@ class SeoUrlDiscoveryService
         }
 
         $property = $this->ensurePropertyAndHomepage($website);
+        $this->purgeXmlRowsFromProperty($property);
 
         // Layer 1: Smart Sitemap
         $layer = 'sitemap';
         $layerLabel = 'Lapis 1 (Smart Sitemap)';
-        $candidates = $this->trySmartSitemapDiscovery($property, $origin, $baseHost, $maxUrls);
+        $candidates = $this->trySmartSitemapDiscovery($property, $origin, $baseHost, $maxUrls, $directSitemapUrl, $contentHomeUrl);
 
         // Layer 2: WordPress REST API fallback
         if ($candidates === []) {
@@ -92,10 +93,10 @@ class SeoUrlDiscoveryService
         if ($candidates === []) {
             $layer = 'crawler';
             $layerLabel = 'Lapis 3 (Internal Link Crawler)';
-            $candidates = $this->tryLightweightCrawlerDiscovery($targetUrl, $baseHost, $maxUrls);
+            $candidates = $this->tryLightweightCrawlerDiscovery($contentHomeUrl, $baseHost, $maxUrls);
         }
 
-        $homepageUrl = SeoUrl::normalizeStoredUrl($targetUrl);
+        $homepageUrl = SeoUrl::normalizeStoredUrl($contentHomeUrl);
         if (! isset($candidates[$homepageUrl]) && $this->isValidContentUrl($homepageUrl, $baseHost)) {
             $candidates[$homepageUrl] = [
                 'url' => $homepageUrl,
@@ -132,6 +133,10 @@ class SeoUrlDiscoveryService
 
         foreach (array_slice(array_values($candidates), 0, $maxUrls) as $item) {
             $normalizedUrl = SeoUrl::normalizeStoredUrl($item['url']);
+            if (MonitorHttp::isXmlSitemapUrl($normalizedUrl)) {
+                continue;
+            }
+
             $urlHash = SeoUrl::makeUrlHash($normalizedUrl);
 
             /** @var SeoUrl|null $existing */
@@ -185,8 +190,9 @@ class SeoUrlDiscoveryService
         }
 
         $propertyPatch = ['last_synced_at' => now()];
-        if ($layer === 'sitemap' && ! empty($this->discoveredSitemapUrl) && empty($property->sitemap_url)) {
-            $propertyPatch['sitemap_url'] = $this->discoveredSitemapUrl;
+        $resolvedSitemap = $this->discoveredSitemapUrl ?: $directSitemapUrl;
+        if (! empty($resolvedSitemap) && empty($property->sitemap_url)) {
+            $propertyPatch['sitemap_url'] = $resolvedSitemap;
         }
         $property->update($propertyPatch);
 
@@ -210,16 +216,37 @@ class SeoUrlDiscoveryService
         ];
     }
 
-    protected ?string $discoveredSitemapUrl = null;
+    /**
+     * Remove any accidentally stored .xml / .xml.gz sitemap rows from seo_urls for this property.
+     */
+    public function purgeXmlRowsFromProperty(SeoProperty $property): void
+    {
+        $xmlIds = SeoUrl::query()
+            ->where('seo_property_id', $property->id)
+            ->get(['id', 'url'])
+            ->filter(static fn (SeoUrl $u): bool => MonitorHttp::isXmlSitemapUrl($u->url))
+            ->pluck('id')
+            ->all();
+
+        if ($xmlIds !== []) {
+            SeoUrl::query()->whereIn('id', $xmlIds)->delete();
+        }
+    }
 
     /**
-     * Layer 1: Discover Post/Page URLs from robots.txt Sitemap directives & standard XML sitemaps,
-     * skipping non-content sub-sitemaps (attachment, image, author, tag, category).
+     * Layer 1: Discover Post/Page URLs from direct sitemap URL, robots.txt Sitemap directives,
+     * subpath sitemaps, & standard XML sitemaps, skipping non-content sub-sitemaps.
      *
      * @return array<string, array{url: string, lastmod: ?string, priority: ?string, in_sitemap: bool}>
      */
-    protected function trySmartSitemapDiscovery(SeoProperty $property, string $origin, string $baseHost, int $maxUrls): array
-    {
+    protected function trySmartSitemapDiscovery(
+        SeoProperty $property,
+        string $origin,
+        string $baseHost,
+        int $maxUrls,
+        ?string $directSitemapUrl = null,
+        ?string $contentHomeUrl = null
+    ): array {
         $this->discoveredSitemapUrl = null;
         $candidateSitemaps = [];
 
@@ -227,8 +254,20 @@ class SeoUrlDiscoveryService
             $candidateSitemaps[] = trim((string) $property->sitemap_url);
         }
 
+        if (! empty($directSitemapUrl)) {
+            $candidateSitemaps[] = trim($directSitemapUrl);
+        }
+
         foreach ($this->fetchRobotsSitemapDirectives($origin) as $robotsSitemap) {
             $candidateSitemaps[] = $robotsSitemap;
+        }
+
+        if ($contentHomeUrl !== null) {
+            $subPath = trim((string) (parse_url($contentHomeUrl, PHP_URL_PATH) ?: ''), '/');
+            if ($subPath !== '') {
+                $candidateSitemaps[] = $origin.'/'.$subPath.'/sitemap.xml';
+                $candidateSitemaps[] = $origin.'/'.$subPath.'/sitemap_index.xml';
+            }
         }
 
         $candidateSitemaps[] = $origin.'/sitemap_index.xml';
@@ -236,15 +275,22 @@ class SeoUrlDiscoveryService
         $candidateSitemaps[] = $origin.'/sitemap.xml';
 
         $candidateSitemaps = array_values(array_unique(array_filter($candidateSitemaps)));
+        $explicitSitemaps = array_filter([$property->sitemap_url, $directSitemapUrl]);
+        $deadline = microtime(true) + 15.0;
 
         foreach ($candidateSitemaps as $rootSitemap) {
-            if ($this->isExcludedSubSitemap($rootSitemap)) {
+            if (microtime(true) >= $deadline) {
+                break;
+            }
+
+            $isExplicit = in_array($rootSitemap, $explicitSitemaps, true);
+            if (! $isExplicit && $this->isExcludedSubSitemap($rootSitemap)) {
                 continue;
             }
 
             $visited = [];
             $collected = [];
-            $this->collectSmartSitemapUrls($rootSitemap, 0, 2, $maxUrls, $baseHost, $visited, $collected);
+            $this->collectSmartSitemapUrls($rootSitemap, 0, 3, $maxUrls, $baseHost, $visited, $collected, $deadline, $isExplicit);
 
             if ($collected !== []) {
                 $this->discoveredSitemapUrl = $rootSitemap;
@@ -265,8 +311,8 @@ class SeoUrlDiscoveryService
     {
         $collected = [];
         $endpoints = [
-            $origin.'/wp-json/wp/v2/posts?per_page=50&_fields=link,modified',
-            $origin.'/wp-json/wp/v2/pages?per_page=50&_fields=link,modified',
+            $origin.'/wp-json/wp/v2/posts?per_page=100&_fields=link,modified',
+            $origin.'/wp-json/wp/v2/pages?per_page=100&_fields=link,modified',
         ];
 
         foreach ($endpoints as $endpoint) {
@@ -275,12 +321,7 @@ class SeoUrlDiscoveryService
             }
 
             try {
-                $response = Http::timeout(5)
-                    ->connectTimeout(3)
-                    ->withoutVerifying()
-                    ->acceptJson()
-                    ->withHeaders(['User-Agent' => 'ArdataSeoMonitor/1.0 (+WP Discovery)'])
-                    ->get($endpoint);
+                $response = MonitorHttp::json(6, 4)->get($endpoint);
 
                 if (! $response->successful()) {
                     continue;
@@ -349,14 +390,7 @@ class SeoUrlDiscoveryService
             $fetched[$pageUrl] = true;
 
             try {
-                $response = Http::timeout(4)
-                    ->connectTimeout(3)
-                    ->withoutVerifying()
-                    ->withHeaders([
-                        'User-Agent' => 'ArdataSeoMonitor/1.0 (+Internal Link Discovery)',
-                        'Accept' => 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
-                    ])
-                    ->get($pageUrl);
+                $response = MonitorHttp::browser(5, 3)->get($pageUrl);
 
                 $status = $response->status();
                 if ($status >= 200 && $status < 400 && $this->isValidContentUrl($pageUrl, $baseHost)) {
@@ -427,34 +461,41 @@ class SeoUrlDiscoveryService
         int $maxUrls,
         string $baseHost,
         array &$visited,
-        array &$collected
+        array &$collected,
+        ?float $deadline = null,
+        bool $bypassExclusion = false
     ): void {
-        if ($depth > $maxDepth || count($collected) >= $maxUrls || count($visited) >= 15) {
+        if ($depth > $maxDepth || count($collected) >= $maxUrls || count($visited) >= 35) {
             return;
         }
-        if ($sitemapUrl === '' || isset($visited[$sitemapUrl]) || $this->isExcludedSubSitemap($sitemapUrl)) {
+        if ($deadline !== null && microtime(true) >= $deadline) {
+            return;
+        }
+        if ($sitemapUrl === '' || isset($visited[$sitemapUrl])) {
+            return;
+        }
+        if (! $bypassExclusion && $this->isExcludedSubSitemap($sitemapUrl)) {
             return;
         }
         $visited[$sitemapUrl] = true;
 
         try {
-            $response = Http::timeout(8)
-                ->connectTimeout(5)
-                ->withoutVerifying()
-                ->withHeaders(['User-Agent' => 'ArdataSeoMonitor/1.0 (+Smart Sitemap Discovery)'])
-                ->get($sitemapUrl);
+            $response = MonitorHttp::browser(8, 5)->get($sitemapUrl);
 
             if (! $response->successful()) {
                 return;
             }
 
-            $parsed = $this->sitemapWatcherService->parseSitemapXmlDetailed((string) $response->body());
+            $parsed = $this->sitemapWatcherService->parseSitemapXmlDetailed((string) $response->body(), $sitemapUrl);
             if ($parsed['type'] === 'index') {
                 foreach ($parsed['sitemaps'] as $childSitemap) {
-                    if (count($collected) >= $maxUrls || count($visited) >= 15) {
+                    if (count($collected) >= $maxUrls || count($visited) >= 35) {
                         break;
                     }
-                    $this->collectSmartSitemapUrls($childSitemap, $depth + 1, $maxDepth, $maxUrls, $baseHost, $visited, $collected);
+                    if ($deadline !== null && microtime(true) >= $deadline) {
+                        break;
+                    }
+                    $this->collectSmartSitemapUrls($childSitemap, $depth + 1, $maxDepth, $maxUrls, $baseHost, $visited, $collected, $deadline, false);
                 }
 
                 return;
@@ -488,11 +529,7 @@ class SeoUrlDiscoveryService
     protected function fetchRobotsSitemapDirectives(string $origin): array
     {
         try {
-            $response = Http::timeout(6)
-                ->connectTimeout(4)
-                ->withoutVerifying()
-                ->withHeaders(['User-Agent' => 'ArdataSeoMonitor/1.0'])
-                ->get($origin.'/robots.txt');
+            $response = MonitorHttp::browser(6, 4)->get($origin.'/robots.txt');
 
             if (! $response->successful()) {
                 return [];
@@ -500,10 +537,21 @@ class SeoUrlDiscoveryService
 
             $body = (string) $response->body();
             if (preg_match_all('/^\s*Sitemap:\s*(\S+)/mi', $body, $matches) !== false) {
-                return array_values(array_unique(array_filter(
-                    array_map('trim', $matches[1]),
-                    static fn (string $u): bool => preg_match('#^https?://#i', $u) === 1
-                )));
+                $resolved = [];
+                foreach ($matches[1] as $raw) {
+                    $trimmed = trim($raw);
+                    if ($trimmed === '') {
+                        continue;
+                    }
+                    $url = preg_match('#^https?://#i', $trimmed) === 1
+                        ? $trimmed
+                        : $this->technicalAuditService->resolveRelativeUrl($origin.'/', $trimmed);
+                    if (preg_match('#^https?://#i', $url) === 1) {
+                        $resolved[] = $url;
+                    }
+                }
+
+                return array_values(array_unique($resolved));
             }
         } catch (Throwable) {
             return [];
@@ -515,13 +563,8 @@ class SeoUrlDiscoveryService
     public function isExcludedSubSitemap(string $sitemapUrl): bool
     {
         $path = strtolower((string) (parse_url($sitemapUrl, PHP_URL_PATH) ?: $sitemapUrl));
-        foreach (self::EXCLUDED_SUB_SITEMAP_KEYWORDS as $keyword) {
-            if (str_contains($path, $keyword)) {
-                return true;
-            }
-        }
 
-        return false;
+        return preg_match(self::EXCLUDED_SUB_SITEMAP_REGEX, $path) === 1;
     }
 
     public function sanitizeAndNormalizeUrl(string $rawHref, string $baseUrl): ?string
@@ -583,7 +626,7 @@ class SeoUrlDiscoveryService
         $query = (string) ($parts['query'] ?? '');
         if ($query !== '') {
             parse_str($query, $queryParams);
-            foreach (['replytocom', 'attachment_id', 'preview', 'share', 'print', 'feed'] as $blockedParam) {
+            foreach (['replytocom', 'attachment_id', 'preview', 'share', 'print', 'feed', 'sitemap', 'xml_sitemap'] as $blockedParam) {
                 if (array_key_exists($blockedParam, $queryParams)) {
                     return false;
                 }
@@ -595,31 +638,46 @@ class SeoUrlDiscoveryService
 
     protected function ensurePropertyAndHomepage(Website $website): SeoProperty
     {
+        $rawUrl = trim((string) $website->url);
+        $contentHome = MonitorHttp::deriveContentHomepageUrl($rawUrl);
+        $inferredSitemap = MonitorHttp::isXmlSitemapUrl($rawUrl) ? $rawUrl : null;
+
         $property = SeoProperty::query()->firstOrCreate(
             ['website_id' => $website->id],
             [
                 'name' => $website->name,
-                'base_url' => rtrim($website->url, '/'),
+                'base_url' => rtrim($contentHome, '/'),
+                'sitemap_url' => $inferredSitemap,
                 'preferred_method' => 'auto',
                 'is_active' => true,
                 'check_interval_minutes' => max(60, (int) $website->check_interval_minutes),
             ]
         );
 
-        $normalizedHome = SeoUrl::normalizeStoredUrl($website->url);
-        SeoUrl::query()->firstOrCreate(
-            [
-                'seo_property_id' => $property->id,
-                'url_hash' => SeoUrl::makeUrlHash($normalizedHome),
-            ],
-            [
-                'url' => $normalizedHome,
-                'source' => 'manual',
-                'index_status' => 'pending',
-                'is_indexable' => true,
-                'in_sitemap' => false,
-            ]
-        );
+        if ($inferredSitemap !== null && empty($property->sitemap_url)) {
+            $property->update([
+                'sitemap_url' => $inferredSitemap,
+                'base_url' => rtrim($contentHome, '/'),
+            ]);
+            $property = $property->fresh();
+        }
+
+        $normalizedHome = SeoUrl::normalizeStoredUrl($contentHome);
+        if (! MonitorHttp::isXmlSitemapUrl($normalizedHome)) {
+            SeoUrl::query()->firstOrCreate(
+                [
+                    'seo_property_id' => $property->id,
+                    'url_hash' => SeoUrl::makeUrlHash($normalizedHome),
+                ],
+                [
+                    'url' => $normalizedHome,
+                    'source' => 'manual',
+                    'index_status' => 'pending',
+                    'is_indexable' => true,
+                    'in_sitemap' => false,
+                ]
+            );
+        }
 
         return $property;
     }

@@ -4,8 +4,8 @@ namespace App\Services;
 
 use App\Models\MonitoringLog;
 use App\Models\VpsServer;
+use App\Support\MonitorHttp;
 use Illuminate\Database\Eloquent\Collection;
-use Illuminate\Support\Facades\Http;
 use Throwable;
 
 class VpsMonitorService
@@ -127,13 +127,7 @@ class VpsMonitorService
                 ];
                 $parsed = $dummyPresets[strtolower($dummyMatch[1])] ?? $dummyPresets['aman'];
             } else {
-                $request = Http::timeout($isInitialProbe ? 6 : 10)
-                    ->connectTimeout($isInitialProbe ? 4 : 6)
-                    ->withoutVerifying()
-                    ->withHeaders([
-                        'User-Agent' => 'ArdataMonitor/1.0 (+PT Ardata Media VPS Probe)',
-                        'Accept' => 'application/json, text/plain;q=0.9, */*;q=0.8',
-                    ]);
+                $request = MonitorHttp::json($isInitialProbe ? 6 : 10, $isInitialProbe ? 4 : 6);
 
                 $agentToken = $vps->safeAgentToken();
                 if ($agentToken !== '') {

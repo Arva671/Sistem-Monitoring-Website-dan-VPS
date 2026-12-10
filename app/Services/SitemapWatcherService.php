@@ -4,7 +4,7 @@ namespace App\Services;
 
 use App\Models\SeoProperty;
 use App\Models\SeoUrl;
-use Illuminate\Support\Facades\Http;
+use App\Support\MonitorHttp;
 use SimpleXMLElement;
 use Throwable;
 
@@ -150,7 +150,8 @@ class SitemapWatcherService
     }
 
     /**
-     * Parse XML (or gzipped XML) into index child links or <url> entries with metadata.
+     * Parse XML (or gzipped XML) into index child links or <url> entries with metadata,
+     * resolving relative <loc> paths against $baseUrl when provided.
      *
      * @return array{
      *     type: string,
@@ -158,17 +159,37 @@ class SitemapWatcherService
      *     entries: array<int, array{loc: string, lastmod: string|null, priority: string|null}>
      * }
      */
-    public function parseSitemapXmlDetailed(string $rawContent): array
+    public function parseSitemapXmlDetailed(string $rawContent, ?string $baseUrl = null): array
     {
         $decoded = str_starts_with($rawContent, "\x1f\x8b")
             ? (@gzdecode($rawContent) ?: $rawContent)
             : $rawContent;
 
+        $cleaned = preg_replace('/^\xEF\xBB\xBF/', '', trim($decoded)) ?? trim($decoded);
+        $cleaned = preg_replace('#<script\b[^>]*>(?:.*?</script>)?|<script\b[^>]*/\s*>#is', '', $cleaned) ?? $cleaned;
+
+        $resolveLoc = function (string $rawLoc) use ($baseUrl): ?string {
+            $loc = trim(html_entity_decode($rawLoc, ENT_QUOTES | ENT_XML1, 'UTF-8'));
+            if ($loc === '') {
+                return null;
+            }
+            if (preg_match('#^https?://#i', $loc) === 1) {
+                return $loc;
+            }
+            if ($baseUrl !== null && trim($baseUrl) !== '') {
+                $resolved = $this->technicalAuditService->resolveRelativeUrl($baseUrl, $loc);
+
+                return preg_match('#^https?://#i', $resolved) === 1 ? $resolved : null;
+            }
+
+            return null;
+        };
+
         $previous = libxml_use_internal_errors(true);
         try {
-            $xml = simplexml_load_string($decoded, SimpleXMLElement::class, LIBXML_NONET | LIBXML_NOCDATA);
+            $xml = simplexml_load_string($cleaned, SimpleXMLElement::class, LIBXML_NONET | LIBXML_NOCDATA | LIBXML_COMPACT);
             if (! $xml instanceof SimpleXMLElement) {
-                return ['type' => 'invalid', 'sitemaps' => [], 'entries' => []];
+                return $this->fallbackRegexSitemapParse($cleaned, $resolveLoc);
             }
 
             $rootName = strtolower($xml->getName());
@@ -176,9 +197,9 @@ class SitemapWatcherService
                 $sitemaps = [];
                 $locNodes = $xml->xpath('//*[local-name()="sitemap"]/*[local-name()="loc"]') ?: [];
                 foreach ($locNodes as $node) {
-                    $loc = trim((string) $node);
-                    if ($loc !== '' && preg_match('#^https?://#i', $loc) === 1) {
-                        $sitemaps[] = $loc;
+                    $resolved = $resolveLoc((string) $node);
+                    if ($resolved !== null) {
+                        $sitemaps[] = $resolved;
                     }
                 }
 
@@ -193,8 +214,9 @@ class SitemapWatcherService
             $urlNodes = $xml->xpath('//*[local-name()="url"]') ?: [];
             foreach ($urlNodes as $urlNode) {
                 $locList = $urlNode->xpath('./*[local-name()="loc"]') ?: [];
-                $loc = isset($locList[0]) ? trim((string) $locList[0]) : '';
-                if ($loc === '' || preg_match('#^https?://#i', $loc) !== 1) {
+                $rawLoc = isset($locList[0]) ? (string) $locList[0] : '';
+                $loc = $resolveLoc($rawLoc);
+                if ($loc === null) {
                     continue;
                 }
 
@@ -223,6 +245,73 @@ class SitemapWatcherService
     }
 
     /**
+     * Fallback regex extractor when an XML sitemap contains unescaped ampersands that fail SimpleXML.
+     *
+     * @param  callable(string): (?string)  $resolveLoc
+     * @return array{
+     *     type: string,
+     *     sitemaps: array<int, string>,
+     *     entries: array<int, array{loc: string, lastmod: string|null, priority: string|null}>
+     * }
+     */
+    protected function fallbackRegexSitemapParse(string $cleanedXml, callable $resolveLoc): array
+    {
+        if (preg_match('#<(?:\w+:)?(sitemapindex|urlset)\b#i', $cleanedXml, $rootMatch) !== 1) {
+            return ['type' => 'invalid', 'sitemaps' => [], 'entries' => []];
+        }
+
+        if (strtolower($rootMatch[1]) === 'sitemapindex') {
+            $sitemaps = [];
+            if (preg_match_all('#<(?:\w+:)?sitemap\b[^>]*>.*?<(?:\w+:)?loc\b[^>]*>(.*?)</(?:\w+:)?loc>.*?</(?:\w+:)?sitemap>#is', $cleanedXml, $matches) > 0) {
+                foreach ($matches[1] as $rawLoc) {
+                    $resolved = $resolveLoc((string) $rawLoc);
+                    if ($resolved !== null) {
+                        $sitemaps[] = $resolved;
+                    }
+                }
+            }
+
+            return [
+                'type' => 'index',
+                'sitemaps' => array_values(array_unique($sitemaps)),
+                'entries' => [],
+            ];
+        }
+
+        $entries = [];
+        if (preg_match_all('#<(?:\w+:)?url\b[^>]*>(.*?)</(?:\w+:)?url>#is', $cleanedXml, $urlBlocks) > 0) {
+            foreach ($urlBlocks[1] as $block) {
+                if (preg_match('#<(?:\w+:)?loc\b[^>]*>(.*?)</(?:\w+:)?loc>#is', $block, $locMatch) !== 1) {
+                    continue;
+                }
+                $loc = $resolveLoc((string) $locMatch[1]);
+                if ($loc === null) {
+                    continue;
+                }
+
+                $lastmod = preg_match('#<(?:\w+:)?lastmod\b[^>]*>(.*?)</(?:\w+:)?lastmod>#is', $block, $lm) === 1
+                    ? trim((string) $lm[1])
+                    : '';
+                $priority = preg_match('#<(?:\w+:)?priority\b[^>]*>(.*?)</(?:\w+:)?priority>#is', $block, $pr) === 1
+                    ? trim((string) $pr[1])
+                    : '';
+
+                $entries[] = [
+                    'loc' => $loc,
+                    'lastmod' => $lastmod !== '' ? mb_substr($lastmod, 0, 60) : null,
+                    'priority' => $priority !== '' ? mb_substr($priority, 0, 12) : null,
+                ];
+            }
+        }
+
+        return [
+            'type' => 'urlset',
+            'sitemaps' => [],
+            'entries' => $entries,
+        ];
+    }
+
+    /**
      * @param  array<string, bool>  $visited
      * @param  array<int, array{loc: string, lastmod: string|null, priority: string|null}>  $collected
      * @param  array<int, string>  $errors
@@ -242,11 +331,7 @@ class SitemapWatcherService
         $visited[$sitemapUrl] = true;
 
         try {
-            $response = Http::timeout(12)
-                ->connectTimeout(7)
-                ->withoutVerifying()
-                ->withHeaders(['User-Agent' => 'ArdataSeoMonitor/1.0 (+Sitemap Watcher)'])
-                ->get($sitemapUrl);
+            $response = MonitorHttp::browser(12, 7)->get($sitemapUrl);
 
             if (! $response->successful()) {
                 $errors[] = sprintf('Gagal memuat sitemap %s (HTTP %d).', $sitemapUrl, $response->status());
@@ -254,7 +339,7 @@ class SitemapWatcherService
                 return;
             }
 
-            $parsed = $this->parseSitemapXmlDetailed((string) $response->body());
+            $parsed = $this->parseSitemapXmlDetailed((string) $response->body(), $sitemapUrl);
             if ($parsed['type'] === 'invalid') {
                 $errors[] = sprintf('Format XML sitemap %s tidak valid.', $sitemapUrl);
 

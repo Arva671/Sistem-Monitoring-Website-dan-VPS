@@ -7,6 +7,7 @@ use App\Models\SeoIndexCheck;
 use App\Models\SeoProperty;
 use App\Models\SeoUrl;
 use App\Models\Website;
+use App\Support\MonitorHttp;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Log;
 use Throwable;
@@ -294,8 +295,14 @@ class SeoIndexingService
             ->where('website_id', $website->id)
             ->first();
 
+        $contentTargetUrl = MonitorHttp::deriveContentHomepageUrl((string) $website->url);
+
         if ($property) {
-            $normalizedUrl = SeoUrl::normalizeStoredUrl($website->url);
+            if (MonitorHttp::isXmlSitemapUrl((string) $website->url) && empty($property->sitemap_url)) {
+                $property->update(['sitemap_url' => trim((string) $website->url)]);
+            }
+
+            $normalizedUrl = SeoUrl::normalizeStoredUrl($contentTargetUrl);
             $mainSeoUrl = SeoUrl::query()->firstOrCreate(
                 [
                     'seo_property_id' => $property->id,
@@ -361,10 +368,10 @@ class SeoIndexingService
             return $website->fresh();
         }
 
-        $targetDisplay = parse_url($website->url, PHP_URL_HOST) ?: $website->name;
+        $targetDisplay = parse_url($contentTargetUrl, PHP_URL_HOST) ?: $website->name;
         $startNs = hrtime(true);
 
-        $audit = $this->technicalAuditService->auditUrl($website->url);
+        $audit = $this->technicalAuditService->auditUrl($contentTargetUrl);
         $issues = $audit['blocking_reasons'];
         $elapsedMs = (int) round((hrtime(true) - $startNs) / 1_000_000);
 

@@ -22,6 +22,7 @@ use App\Services\SerperSearchService;
 use App\Services\VpsMonitorService;
 use App\Services\WebsiteMonitorService;
 use App\Support\MonitorFormat;
+use App\Support\MonitorHttp;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -283,7 +284,14 @@ class WebsiteController extends Controller
         $website->update($payload);
 
         if ($validated['check_category'] === 'live_and_indexing') {
-            $this->syncWebsiteSeoProperty($website->fresh(), $request, $validated);
+            $property = $this->syncWebsiteSeoProperty($website->fresh(), $request, $validated);
+            if (! app()->runningUnitTests() && $property->urls()->count() <= 1) {
+                try {
+                    $this->seoUrlDiscoveryService->discoverForWebsite($website->fresh());
+                } catch (\Throwable) {
+                    // Jangan menggagalkan update konfigurasi bila target sedang lambat
+                }
+            }
         } else {
             SeoProperty::query()
                 ->where('website_id', $website->id)
@@ -331,6 +339,7 @@ class WebsiteController extends Controller
     public function listSeoUrls(Request $request, Website $website): JsonResponse
     {
         $property = $this->ensureSeoPropertyForWebsite($website);
+        $this->seoUrlDiscoveryService->purgeXmlRowsFromProperty($property);
         $statusFilter = $request->string('status')->toString();
         $search = trim($request->string('search')->toString());
 
@@ -362,7 +371,7 @@ class WebsiteController extends Controller
             })
             ->orderByRaw("CASE index_status WHEN 'deindexed' THEN 0 WHEN 'blocked_technical' THEN 1 WHEN 'not_indexed_yet' THEN 2 WHEN 'indexed' THEN 3 WHEN 'indexable' THEN 4 ELSE 5 END ASC")
             ->orderBy('id')
-            ->limit(120)
+            ->limit(2000)
             ->get()
             ->map(fn (SeoUrl $url): array => $this->formatSeoUrlItem($website, $url))
             ->values()
@@ -686,12 +695,17 @@ class WebsiteController extends Controller
         $jsonInput = $request->resolveServiceAccountJsonInput();
         $clearJson = $request->boolean('clear_gsc_json');
 
+        $rawWebsiteUrl = trim((string) $website->url);
+        $contentHomeUrl = MonitorHttp::deriveContentHomepageUrl($rawWebsiteUrl);
+        $inferredSitemap = MonitorHttp::isXmlSitemapUrl($rawWebsiteUrl) ? $rawWebsiteUrl : null;
+        $resolvedSitemapUrl = $validated['sitemap_url'] ?? $existing?->sitemap_url ?? $inferredSitemap;
+
         $propertyData = [
             'website_id' => $website->id,
             'name' => $website->name,
-            'base_url' => rtrim($website->url, '/'),
+            'base_url' => rtrim($contentHomeUrl, '/'),
             'gsc_site_url' => $validated['gsc_site_url'] ?? $existing?->gsc_site_url,
-            'sitemap_url' => $validated['sitemap_url'] ?? $existing?->sitemap_url,
+            'sitemap_url' => $resolvedSitemapUrl,
             'preferred_method' => $validated['preferred_method'] ?? $existing?->preferred_method ?? 'auto',
             'is_active' => (bool) $website->is_active,
             'monitor_cwv' => $request->has('monitor_cwv') ? $request->boolean('monitor_cwv') : (bool) ($existing?->monitor_cwv ?? false),
@@ -711,51 +725,70 @@ class WebsiteController extends Controller
             $property = SeoProperty::query()->create($propertyData);
         }
 
-        $normalizedUrl = SeoUrl::normalizeStoredUrl($website->url);
-        SeoUrl::query()->firstOrCreate(
-            [
-                'seo_property_id' => $property->id,
-                'url_hash' => SeoUrl::makeUrlHash($normalizedUrl),
-            ],
-            [
-                'url' => $normalizedUrl,
-                'source' => 'manual',
-                'index_status' => 'pending',
-                'is_indexable' => true,
-                'in_sitemap' => false,
-            ]
-        );
+        $this->seoUrlDiscoveryService->purgeXmlRowsFromProperty($property);
+
+        $normalizedUrl = SeoUrl::normalizeStoredUrl($contentHomeUrl);
+        if (! MonitorHttp::isXmlSitemapUrl($normalizedUrl)) {
+            SeoUrl::query()->firstOrCreate(
+                [
+                    'seo_property_id' => $property->id,
+                    'url_hash' => SeoUrl::makeUrlHash($normalizedUrl),
+                ],
+                [
+                    'url' => $normalizedUrl,
+                    'source' => 'manual',
+                    'index_status' => 'pending',
+                    'is_indexable' => true,
+                    'in_sitemap' => false,
+                ]
+            );
+        }
 
         return $property;
     }
 
     protected function ensureSeoPropertyForWebsite(Website $website): SeoProperty
     {
+        $rawWebsiteUrl = trim((string) $website->url);
+        $contentHomeUrl = MonitorHttp::deriveContentHomepageUrl($rawWebsiteUrl);
+        $inferredSitemap = MonitorHttp::isXmlSitemapUrl($rawWebsiteUrl) ? $rawWebsiteUrl : null;
+
         $property = SeoProperty::query()->firstOrCreate(
             ['website_id' => $website->id],
             [
                 'name' => $website->name,
-                'base_url' => rtrim($website->url, '/'),
+                'base_url' => rtrim($contentHomeUrl, '/'),
+                'sitemap_url' => $inferredSitemap,
                 'preferred_method' => 'auto',
                 'is_active' => true,
                 'check_interval_minutes' => max(60, (int) $website->check_interval_minutes),
             ]
         );
 
-        $normalizedUrl = SeoUrl::normalizeStoredUrl($website->url);
-        SeoUrl::query()->firstOrCreate(
-            [
-                'seo_property_id' => $property->id,
-                'url_hash' => SeoUrl::makeUrlHash($normalizedUrl),
-            ],
-            [
-                'url' => $normalizedUrl,
-                'source' => 'manual',
-                'index_status' => 'pending',
-                'is_indexable' => true,
-                'in_sitemap' => false,
-            ]
-        );
+        if ($inferredSitemap !== null && empty($property->sitemap_url)) {
+            $property->update([
+                'sitemap_url' => $inferredSitemap,
+                'base_url' => rtrim($contentHomeUrl, '/'),
+            ]);
+            $property = $property->fresh();
+        }
+
+        $normalizedUrl = SeoUrl::normalizeStoredUrl($contentHomeUrl);
+        if (! MonitorHttp::isXmlSitemapUrl($normalizedUrl)) {
+            SeoUrl::query()->firstOrCreate(
+                [
+                    'seo_property_id' => $property->id,
+                    'url_hash' => SeoUrl::makeUrlHash($normalizedUrl),
+                ],
+                [
+                    'url' => $normalizedUrl,
+                    'source' => 'manual',
+                    'index_status' => 'pending',
+                    'is_indexable' => true,
+                    'in_sitemap' => false,
+                ]
+            );
+        }
 
         return $property;
     }

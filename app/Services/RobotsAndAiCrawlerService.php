@@ -3,7 +3,7 @@
 namespace App\Services;
 
 use App\Models\SeoProperty;
-use Illuminate\Support\Facades\Http;
+use App\Support\MonitorHttp;
 use Throwable;
 
 class RobotsAndAiCrawlerService
@@ -70,11 +70,7 @@ class RobotsAndAiCrawlerService
         $robotsBody = '';
 
         try {
-            $robotsRes = Http::timeout(8)
-                ->connectTimeout(5)
-                ->withoutVerifying()
-                ->withHeaders(['User-Agent' => 'ArdataSeoMonitor/1.0 (+RFC9309 Audit)'])
-                ->get($robotsUrl);
+            $robotsRes = MonitorHttp::browser(8, 5)->get($robotsUrl);
 
             $robotsStatus = $robotsRes->status();
             $robotsBody = (string) $robotsRes->body();
@@ -87,11 +83,7 @@ class RobotsAndAiCrawlerService
         $llmsExcerpt = null;
 
         try {
-            $llmsRes = Http::timeout(6)
-                ->connectTimeout(4)
-                ->withoutVerifying()
-                ->withHeaders(['User-Agent' => 'ArdataSeoMonitor/1.0'])
-                ->get($llmsUrl);
+            $llmsRes = MonitorHttp::browser(6, 4)->get($llmsUrl);
 
             $llmsStatus = $llmsRes->status();
             $rawLlms = trim((string) $llmsRes->body());

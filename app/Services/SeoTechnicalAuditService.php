@@ -2,8 +2,8 @@
 
 namespace App\Services;
 
+use App\Support\MonitorHttp;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\Http;
 use SimpleXMLElement;
 use Throwable;
 
@@ -84,14 +84,8 @@ class SeoTechnicalAuditService
 
         try {
             while ($hop <= $maxHops) {
-                $response = Http::timeout(12)
-                    ->connectTimeout(7)
+                $response = MonitorHttp::browser(12, 7)
                     ->withoutRedirecting()
-                    ->withoutVerifying()
-                    ->withHeaders([
-                        'User-Agent' => 'ArdataSeoMonitor/1.0 (+PT Ardata Media SEO Audit)',
-                        'Accept' => 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-                    ])
                     ->get($currentUrl);
 
                 $httpStatus = $response->status();
@@ -295,11 +289,7 @@ class SeoTechnicalAuditService
         /** @var array{status: int|null, body: string} $robotsData */
         $robotsData = Cache::remember($cacheKey, now()->addMinutes(5), function () use ($robotsUrl): array {
             try {
-                $response = Http::timeout(8)
-                    ->connectTimeout(5)
-                    ->withoutVerifying()
-                    ->withHeaders(['User-Agent' => 'ArdataSeoMonitor/1.0'])
-                    ->get($robotsUrl);
+                $response = MonitorHttp::browser(8, 5)->get($robotsUrl);
 
                 return [
                     'status' => $response->status(),
@@ -564,20 +554,57 @@ class SeoTechnicalAuditService
     }
 
     /**
-     * Parse sitemap XML string into child sitemap URLs and page URLs.
+     * Parse sitemap XML string into child sitemap URLs and page URLs (resolving relative <loc> values against $baseUrl).
      *
      * @return array{type: string, urls: array<int, string>}
      */
-    public function parseSitemapXml(string $xmlContent): array
+    public function parseSitemapXml(string $xmlContent, ?string $baseUrl = null): array
     {
         $decoded = str_starts_with($xmlContent, "\x1f\x8b")
             ? (@gzdecode($xmlContent) ?: $xmlContent)
             : $xmlContent;
 
+        $cleaned = preg_replace('/^\xEF\xBB\xBF/', '', trim($decoded)) ?? trim($decoded);
+        $cleaned = preg_replace('#<script\b[^>]*>(?:.*?</script>)?|<script\b[^>]*/\s*>#is', '', $cleaned) ?? $cleaned;
+
+        $resolveLoc = function (string $rawLoc) use ($baseUrl): ?string {
+            $loc = trim(html_entity_decode($rawLoc, ENT_QUOTES | ENT_XML1, 'UTF-8'));
+            if ($loc === '') {
+                return null;
+            }
+            if (preg_match('#^https?://#i', $loc) === 1) {
+                return $loc;
+            }
+            if ($baseUrl !== null && trim($baseUrl) !== '') {
+                $resolved = $this->resolveRelativeUrl($baseUrl, $loc);
+
+                return preg_match('#^https?://#i', $resolved) === 1 ? $resolved : null;
+            }
+
+            return null;
+        };
+
         $previous = libxml_use_internal_errors(true);
         try {
-            $xml = simplexml_load_string($decoded, SimpleXMLElement::class, LIBXML_NONET | LIBXML_NOCDATA);
+            $xml = simplexml_load_string($cleaned, SimpleXMLElement::class, LIBXML_NONET | LIBXML_NOCDATA | LIBXML_COMPACT);
             if (! $xml instanceof SimpleXMLElement) {
+                if (preg_match('#<(?:\w+:)?(sitemapindex|urlset)\b#i', $cleaned, $rootMatch) === 1) {
+                    $urls = [];
+                    if (preg_match_all('#<(?:\w+:)?loc\b[^>]*>(.*?)</(?:\w+:)?loc>#is', $cleaned, $locMatches) > 0) {
+                        foreach ($locMatches[1] as $rawLoc) {
+                            $resolved = $resolveLoc((string) $rawLoc);
+                            if ($resolved !== null) {
+                                $urls[] = $resolved;
+                            }
+                        }
+                    }
+
+                    return [
+                        'type' => strtolower($rootMatch[1]) === 'sitemapindex' ? 'index' : 'urlset',
+                        'urls' => array_values(array_unique($urls)),
+                    ];
+                }
+
                 return ['type' => 'invalid', 'urls' => []];
             }
 
@@ -586,9 +613,9 @@ class SeoTechnicalAuditService
             $urls = [];
 
             foreach ($locNodes as $node) {
-                $loc = trim((string) $node);
-                if ($loc !== '' && preg_match('#^https?://#i', $loc) === 1) {
-                    $urls[] = $loc;
+                $resolved = $resolveLoc((string) $node);
+                if ($resolved !== null) {
+                    $urls[] = $resolved;
                 }
             }
 
@@ -692,17 +719,13 @@ class SeoTechnicalAuditService
         $visited[$sitemapUrl] = true;
 
         try {
-            $response = Http::timeout(12)
-                ->connectTimeout(7)
-                ->withoutVerifying()
-                ->withHeaders(['User-Agent' => 'ArdataSeoMonitor/1.0 (+Sitemap Sync)'])
-                ->get($sitemapUrl);
+            $response = MonitorHttp::browser(12, 7)->get($sitemapUrl);
 
             if (! $response->successful()) {
                 return;
             }
 
-            $parsed = $this->parseSitemapXml((string) $response->body());
+            $parsed = $this->parseSitemapXml((string) $response->body(), $sitemapUrl);
             if ($parsed['type'] === 'index') {
                 foreach ($parsed['urls'] as $childSitemap) {
                     if (count($collected) >= $maxUrls) {
