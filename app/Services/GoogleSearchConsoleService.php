@@ -74,6 +74,8 @@ class GoogleSearchConsoleService
         try {
             $credentials = $this->parseServiceAccountJson((string) $property->resolvedGscServiceAccountJson());
             $accessToken = $this->getAccessToken($credentials);
+            $wasAutoDerived = trim((string) $property->gsc_site_url) === '';
+            $primarySiteUrl = (string) $property->resolvedGscSiteUrl();
 
             $response = Http::timeout(15)
                 ->connectTimeout(8)
@@ -81,7 +83,7 @@ class GoogleSearchConsoleService
                 ->acceptJson()
                 ->post(self::INSPECT_ENDPOINT, [
                     'inspectionUrl' => $inspectionUrl,
-                    'siteUrl' => trim((string) $property->gsc_site_url),
+                    'siteUrl' => $primarySiteUrl,
                 ]);
 
             $this->incrementQuotaCounter($property);
@@ -89,13 +91,35 @@ class GoogleSearchConsoleService
             $status = $response->status();
             $payload = $response->json();
 
+            if ($status === 403 && $wasAutoDerived && str_starts_with($primarySiteUrl, 'sc-domain:')) {
+                $fallbackCandidates = $this->buildUrlPrefixFallbacks($inspectionUrl, (string) $property->base_url);
+                foreach ($fallbackCandidates as $fallbackSiteUrl) {
+                    $retryRes = Http::timeout(15)
+                        ->connectTimeout(8)
+                        ->withToken($accessToken)
+                        ->acceptJson()
+                        ->post(self::INSPECT_ENDPOINT, [
+                            'inspectionUrl' => $inspectionUrl,
+                            'siteUrl' => $fallbackSiteUrl,
+                        ]);
+
+                    if ($retryRes->successful()) {
+                        $response = $retryRes;
+                        $status = $retryRes->status();
+                        $payload = $retryRes->json();
+                        $property->update(['gsc_site_url' => $fallbackSiteUrl]);
+                        break;
+                    }
+                }
+            }
+
             if ($status === 403) {
                 return $this->failureResult(
                     403,
                     sprintf(
                         'Akses GSC ditolak (403 Forbidden). Pastikan email %s sudah ditambahkan sebagai Owner pada properti "%s".',
                         $credentials['client_email'],
-                        $property->gsc_site_url
+                        $property->resolvedGscSiteUrl()
                     ),
                     is_array($payload) ? $payload : null
                 );
@@ -214,7 +238,7 @@ class GoogleSearchConsoleService
         try {
             $credentials = $this->parseServiceAccountJson((string) $property->resolvedGscServiceAccountJson());
             $accessToken = $this->getAccessToken($credentials);
-            $encodedSiteUrl = rawurlencode(trim((string) $property->gsc_site_url));
+            $encodedSiteUrl = rawurlencode((string) $property->resolvedGscSiteUrl());
             $endpoint = sprintf('https://www.googleapis.com/webmasters/v3/sites/%s/searchAnalytics/query', $encodedSiteUrl);
 
             $response = Http::timeout(15)
@@ -421,6 +445,33 @@ class GoogleSearchConsoleService
     protected function base64UrlEncode(string $data): string
     {
         return rtrim(strtr(base64_encode($data), '+/', '-_'), '=');
+    }
+
+    /**
+     * Build URL-prefix fallback candidates (e.g. https://domain.com/ and https://www.domain.com/)
+     * when a GSC property was verified as a URL-prefix property instead of sc-domain:.
+     *
+     * @return array<int, string>
+     */
+    protected function buildUrlPrefixFallbacks(string $inspectionUrl, string $baseUrl): array
+    {
+        $source = trim($baseUrl) !== '' ? trim($baseUrl) : trim($inspectionUrl);
+        $parts = parse_url($source);
+        if (! is_array($parts) || empty($parts['host'])) {
+            return [];
+        }
+
+        $scheme = strtolower((string) ($parts['scheme'] ?? 'https'));
+        $host = strtolower((string) $parts['host']);
+        $apexHost = preg_replace('/^www\./', '', $host) ?? $host;
+
+        $candidates = [
+            $scheme.'://'.$host.'/',
+            $scheme.'://'.$apexHost.'/',
+            $scheme.'://www.'.$apexHost.'/',
+        ];
+
+        return array_values(array_unique($candidates));
     }
 
     /**

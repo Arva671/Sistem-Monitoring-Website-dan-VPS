@@ -701,11 +701,16 @@ class WebsiteController extends Controller
             ? $inferredSitemap
             : ($validated['sitemap_url'] ?? $existing?->sitemap_url ?? $inferredSitemap);
 
+        $resolvedGscSiteUrl = trim((string) ($validated['gsc_site_url'] ?? ''));
+        if ($resolvedGscSiteUrl === '' && ! $baseUrlChanged) {
+            $resolvedGscSiteUrl = trim((string) ($existing?->gsc_site_url ?? ''));
+        }
+
         $propertyData = [
             'website_id' => $website->id,
             'name' => $website->name,
             'base_url' => $newBaseUrl,
-            'gsc_site_url' => $validated['gsc_site_url'] ?? $existing?->gsc_site_url,
+            'gsc_site_url' => $resolvedGscSiteUrl !== '' ? $resolvedGscSiteUrl : null,
             'sitemap_url' => $resolvedSitemapUrl,
             'preferred_method' => $validated['preferred_method'] ?? $existing?->preferred_method ?? 'auto',
             'is_active' => (bool) $website->is_active,

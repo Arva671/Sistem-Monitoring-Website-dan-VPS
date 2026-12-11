@@ -96,9 +96,27 @@ class SeoProperty extends Model
         return SeoSetting::current()->resolvedJson();
     }
 
+    public function resolvedGscSiteUrl(): ?string
+    {
+        $explicit = trim((string) $this->gsc_site_url);
+        if ($explicit !== '') {
+            return $explicit;
+        }
+
+        return self::deriveDefaultGscSiteUrl((string) ($this->base_url ?: $this->website?->url));
+    }
+
+    public static function deriveDefaultGscSiteUrl(string $url): ?string
+    {
+        $host = strtolower((string) (parse_url(trim($url), PHP_URL_HOST) ?: ''));
+        $host = preg_replace('/^www\./', '', $host) ?? $host;
+
+        return $host !== '' ? 'sc-domain:'.$host : null;
+    }
+
     public function hasGscCredentials(): bool
     {
-        return ! empty($this->resolvedGscServiceAccountJson()) && ! empty($this->gsc_site_url);
+        return ! empty($this->resolvedGscServiceAccountJson()) && ! empty($this->resolvedGscSiteUrl());
     }
 
     /**

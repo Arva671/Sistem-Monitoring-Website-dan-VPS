@@ -108,17 +108,17 @@ class GscAndLiveRetryTest extends TestCase
 
     public function test_multi_sitemap_discovery_persists_multiple_sitemaps_and_detects_new_urls_on_reload(): void
     {
-        $robots = "User-agent: *\nSitemap: https://multi-sitemap.test/post-sitemap.xml\nSitemap: https://multi-sitemap.test/page-sitemap.xml\n";
+        $robots = "User-agent: *\nSitemap: https://multi-sitemap.test/post-sitemap.xml\nSitemap: https://multi-sitemap.test/post-sitemap2.xml\n";
         $postSitemapInitial = '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://multi-sitemap.test/artikel-1</loc></url></urlset>';
         $postSitemapReload = '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://multi-sitemap.test/artikel-1</loc></url><url><loc>https://multi-sitemap.test/artikel-2</loc></url></urlset>';
-        $pageSitemap = '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://multi-sitemap.test/tentang-kami</loc></url></urlset>';
+        $postSitemap2 = '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://multi-sitemap.test/artikel-3</loc></url></urlset>';
 
         Http::fake([
             'https://multi-sitemap.test/robots.txt' => Http::response($robots, 200),
             'https://multi-sitemap.test/post-sitemap.xml' => Http::sequence()
                 ->push($postSitemapInitial, 200)
                 ->push($postSitemapReload, 200),
-            'https://multi-sitemap.test/page-sitemap.xml' => Http::response($pageSitemap, 200),
+            'https://multi-sitemap.test/post-sitemap2.xml' => Http::response($postSitemap2, 200),
         ]);
 
         $website = Website::query()->create([
@@ -134,7 +134,7 @@ class GscAndLiveRetryTest extends TestCase
         $this->assertTrue($first['ok']);
         $this->assertCount(2, $first['sitemap_urls']);
         $this->assertDatabaseHas('seo_urls', ['url' => 'https://multi-sitemap.test/artikel-1']);
-        $this->assertDatabaseHas('seo_urls', ['url' => 'https://multi-sitemap.test/tentang-kami']);
+        $this->assertDatabaseHas('seo_urls', ['url' => 'https://multi-sitemap.test/artikel-3']);
 
         $reload = $discovery->discoverForWebsite($website);
         $this->assertTrue($reload['ok']);
