@@ -1241,7 +1241,14 @@
                                     <template x-for="item in urlPopupItems" :key="item.id">
                                         <tr>
                                             <td>
-                                                <a :href="item.url" target="_blank" rel="noopener noreferrer" class="seo-url-path mono" x-text="item.path"></a>
+                                                <button
+                                                    type="button"
+                                                    class="seo-url-path mono"
+                                                    style="background: none; border: 0; padding: 0; text-align: left; cursor: pointer;"
+                                                    :title="'Klik untuk copy: ' + item.url"
+                                                    @click="copySingleSeoUrl(item)"
+                                                    x-text="item.path"
+                                                ></button>
                                                 <div class="seo-url-meta">
                                                     <span class="badge tone-neutral" x-text="item.source_label"></span>
                                                     <span class="mono" x-show="item.http_status" x-text="'HTTP ' + item.http_status"></span>

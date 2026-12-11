@@ -1136,6 +1136,52 @@ Alpine.data('websitePage', (config = {}) => ({
     return raw;
   },
 
+  async copyTextToClipboard(text) {
+    let copied = false;
+
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+        copied = true;
+      }
+    } catch {
+      copied = false;
+    }
+
+    if (!copied) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        copied = document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch {
+        copied = false;
+      }
+    }
+
+    return copied;
+  },
+
+  async copySingleSeoUrl(item) {
+    const url = item?.url;
+    if (!url) return;
+
+    const copied = await this.copyTextToClipboard(url);
+    window.dispatchEvent(
+      new CustomEvent('notify', {
+        detail: {
+          message: copied ? `URL disalin: ${url}` : 'Gagal menyalin URL ke clipboard.',
+          type: copied ? 'success' : 'error',
+        },
+      })
+    );
+  },
+
   async copyNotIndexedUrls() {
     if (!this.urlPopupWebsite?.list_url) return;
 
@@ -1173,32 +1219,7 @@ Alpine.data('websitePage', (config = {}) => ({
         return status ? `${item.url}\t${status}` : item.url;
       })
       .join('\n');
-    let copied = false;
-
-    try {
-      if (navigator.clipboard && window.isSecureContext) {
-        await navigator.clipboard.writeText(text);
-        copied = true;
-      }
-    } catch {
-      copied = false;
-    }
-
-    if (!copied) {
-      try {
-        const ta = document.createElement('textarea');
-        ta.value = text;
-        ta.setAttribute('readonly', '');
-        ta.style.position = 'fixed';
-        ta.style.opacity = '0';
-        document.body.appendChild(ta);
-        ta.select();
-        copied = document.execCommand('copy');
-        document.body.removeChild(ta);
-      } catch {
-        copied = false;
-      }
-    }
+    const copied = await this.copyTextToClipboard(text);
 
     window.dispatchEvent(
       new CustomEvent('notify', {
