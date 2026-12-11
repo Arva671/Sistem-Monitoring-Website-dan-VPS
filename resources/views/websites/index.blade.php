@@ -370,24 +370,7 @@
                                 <td class="mono">{{ MonitorFormat::responseTime($website['response_time_ms']) }}</td>
                                 <td>
                                     <div class="table-actions" style="display: grid; grid-template-columns: repeat(3, max-content); gap: 6px; align-items: center; justify-content: start;" x-data="{ checkingRow: false }">
-                                        <button
-                            type="button"
-                            class="button button-outline"
-                            x-show="Number(urlPopupSummary.not_indexed_yet || 0) > 0"
-                            x-cloak
-                            :disabled="urlPopupLoading"
-                            @click="copyNotIndexedUrls()"
-                            title="Salin semua URL yang berstatus Belum Terindeks ke clipboard"
-                            style="font-size: 12px;"
-                        >
-                            <svg aria-hidden="true" class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
-                                <rect width="14" height="14" x="8" y="8" rx="2" ry="2"></rect>
-                                <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path>
-                            </svg>
-                            <span x-text="'Copy Belum Terindeks (' + Number(urlPopupSummary.not_indexed_yet || 0) + ')'">Copy Belum Terindeks</span>
-                        </button>
-
-                        @if(!auth()->check() || auth()->user()->isAdmin())
+                                        @if(!auth()->check() || auth()->user()->isAdmin())
                                             <form
                                                 method="POST"
                                                 action="{{ route('websites.check', $website['id']) }}"
@@ -472,24 +455,7 @@
                                             </svg>
                                         </button>
 
-                                        <button
-                            type="button"
-                            class="button button-outline"
-                            x-show="Number(urlPopupSummary.not_indexed_yet || 0) > 0"
-                            x-cloak
-                            :disabled="urlPopupLoading"
-                            @click="copyNotIndexedUrls()"
-                            title="Salin semua URL yang berstatus Belum Terindeks ke clipboard"
-                            style="font-size: 12px;"
-                        >
-                            <svg aria-hidden="true" class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
-                                <rect width="14" height="14" x="8" y="8" rx="2" ry="2"></rect>
-                                <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path>
-                            </svg>
-                            <span x-text="'Copy Belum Terindeks (' + Number(urlPopupSummary.not_indexed_yet || 0) + ')'">Copy Belum Terindeks</span>
-                        </button>
-
-                        @if(!auth()->check() || auth()->user()->isAdmin())
+                                        @if(!auth()->check() || auth()->user()->isAdmin())
                                             <button
                                                 type="button"
                                                 class="icon-button"
@@ -1111,9 +1077,27 @@
                         <button type="button" class="seo-sum-pill tone-ok" :class="urlPopupFilterStatus === 'indexable' ? 'is-active' : ''" @click="setUrlPopupStatus('indexable')">
                             Indexable OK <strong class="mono" x-text="urlPopupSummary.indexable">0</strong>
                         </button>
-                        <button type="button" class="seo-sum-pill tone-warn" :class="urlPopupFilterStatus === 'not_indexed_yet' ? 'is-active' : ''" @click="setUrlPopupStatus('not_indexed_yet')">
-                            Belum Terindeks <strong class="mono" x-text="urlPopupSummary.not_indexed_yet">0</strong>
-                        </button>
+                        <div class="seo-sum-pill tone-warn" :class="urlPopupFilterStatus === 'not_indexed_yet' ? 'is-active' : ''" style="display: inline-flex; align-items: center; gap: 6px;">
+                            <button type="button" @click="setUrlPopupStatus('not_indexed_yet')" style="all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 5px;">
+                                Belum Terindeks <strong class="mono" x-text="urlPopupSummary.not_indexed_yet">0</strong>
+                            </button>
+                            <button
+                                type="button"
+                                x-show="Number(urlPopupSummary.not_indexed_yet || 0) > 0"
+                                x-cloak
+                                :disabled="urlPopupLoading"
+                                @click.stop="copyNotIndexedUrls()"
+                                title="Salin semua URL Belum Terindeks ke clipboard"
+                                aria-label="Copy semua URL Belum Terindeks"
+                                style="display: inline-flex; align-items: center; gap: 3px; padding: 2px 6px; border-radius: 6px; border: 1px solid currentColor; background: rgba(255,255,255,0.65); color: inherit; font-size: 10.5px; font-weight: 600; cursor: pointer;"
+                            >
+                                <svg aria-hidden="true" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                    <rect width="14" height="14" x="8" y="8" rx="2" ry="2"></rect>
+                                    <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path>
+                                </svg>
+                                <span>Copy</span>
+                            </button>
+                        </div>
                         <button type="button" class="seo-sum-pill tone-danger" :class="urlPopupFilterStatus === 'blocked_technical' ? 'is-active' : ''" @click="setUrlPopupStatus('blocked_technical')">
                             Diblokir / Pribadi <strong class="mono" x-text="urlPopupSummary.blocked_technical">0</strong>
                         </button>
@@ -1160,23 +1144,6 @@
                                 <path d="m6.5 9 5.5 5.5L17.5 9"></path>
                             </svg>
                         </span>
-
-                        <button
-                            type="button"
-                            class="button button-outline"
-                            x-show="Number(urlPopupSummary.not_indexed_yet || 0) > 0"
-                            x-cloak
-                            :disabled="urlPopupLoading"
-                            @click="copyNotIndexedUrls()"
-                            title="Salin semua URL yang berstatus Belum Terindeks ke clipboard"
-                            style="font-size: 12px;"
-                        >
-                            <svg aria-hidden="true" class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
-                                <rect width="14" height="14" x="8" y="8" rx="2" ry="2"></rect>
-                                <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path>
-                            </svg>
-                            <span x-text="'Copy Belum Terindeks (' + Number(urlPopupSummary.not_indexed_yet || 0) + ')'">Copy Belum Terindeks</span>
-                        </button>
 
                         @if(!auth()->check() || auth()->user()->isAdmin())
                             <button
