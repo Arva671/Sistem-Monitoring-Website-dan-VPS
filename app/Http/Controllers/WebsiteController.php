@@ -1037,6 +1037,7 @@ class WebsiteController extends Controller
             'source' => $seoUrl->source,
             'source_label' => $sourceLabel,
             'index_status' => $seoUrl->index_status,
+            'coverage_state' => $seoUrl->coverage_state,
             'status_label' => $statusLabel,
             'status_tone' => $statusTone,
             'detail_hint' => count($hints) > 0 ? implode(' • ', array_slice(array_unique($hints), 0, 2)) : null,

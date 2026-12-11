@@ -1122,31 +1122,43 @@ Alpine.data('websitePage', (config = {}) => ({
     await this.startBatchCheckSeoUrls(false);
   },
 
+  normalizeSheetGscStatus(item) {
+    const raw = String(item?.coverage_state || item?.detail_hint || '').trim();
+    const lower = raw.toLowerCase();
+
+    if (lower.includes('crawled - currently not indexed')) return 'Crawled - currently not indexed';
+    if (lower.includes('discovered - currently not indexed')) return 'Discovered - currently not indexed';
+    if (lower.includes('unknown to google')) return 'URL is unknown to Google';
+    if (lower.includes('noindex')) return 'Excluded by noindex tag';
+    if (lower.includes('duplicate')) return 'Duplicate without user-selected canonical';
+    if (lower.includes('soft 404') || lower.includes('redirect')) return 'Soft 404 / Redirect';
+
+    return raw;
+  },
+
   async copyNotIndexedUrls() {
     if (!this.urlPopupWebsite?.list_url) return;
 
-    let urls = [];
+    let rows = [];
     if (this.urlPopupFilterStatus === '' || this.urlPopupFilterStatus === 'not_indexed_yet') {
-      urls = this.urlPopupItems
-        .filter((item) => item?.index_status === 'not_indexed_yet' && item?.url)
-        .map((item) => item.url);
+      rows = this.urlPopupItems.filter((item) => item?.index_status === 'not_indexed_yet' && item?.url);
     }
 
-    if (urls.length === 0) {
+    if (rows.length === 0) {
       try {
         const res = await fetch(`${this.urlPopupWebsite.list_url}?status=not_indexed_yet`, {
           headers: { Accept: 'application/json' },
         });
         const data = await res.json().catch(() => ({}));
         if (res.ok && data.ok && Array.isArray(data.urls)) {
-          urls = data.urls.map((item) => item.url).filter(Boolean);
+          rows = data.urls.filter((item) => Boolean(item?.url));
         }
       } catch {
-        urls = [];
+        rows = [];
       }
     }
 
-    if (urls.length === 0) {
+    if (rows.length === 0) {
       window.dispatchEvent(
         new CustomEvent('notify', {
           detail: { message: 'Tidak ada URL berstatus Belum Terindeks untuk disalin.', type: 'error' },
@@ -1155,7 +1167,12 @@ Alpine.data('websitePage', (config = {}) => ({
       return;
     }
 
-    const text = urls.join('\n');
+    const text = rows
+      .map((item) => {
+        const status = this.normalizeSheetGscStatus(item);
+        return status ? `${item.url}\t${status}` : item.url;
+      })
+      .join('\n');
     let copied = false;
 
     try {
@@ -1187,7 +1204,7 @@ Alpine.data('websitePage', (config = {}) => ({
       new CustomEvent('notify', {
         detail: {
           message: copied
-            ? `${urls.length} URL belum terindeks berhasil disalin ke clipboard.`
+            ? `${rows.length} URL + Status GSC berhasil disalin (tinggal Ctrl+V di kolom URL Belum Terindex di Sheets).`
             : 'Gagal menyalin ke clipboard browser.',
           type: copied ? 'success' : 'error',
         },
