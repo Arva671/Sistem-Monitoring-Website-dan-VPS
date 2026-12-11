@@ -1121,6 +1121,79 @@ Alpine.data('websitePage', (config = {}) => ({
   async checkAllPopupSeoUrls() {
     await this.startBatchCheckSeoUrls(false);
   },
+
+  async copyNotIndexedUrls() {
+    if (!this.urlPopupWebsite?.list_url) return;
+
+    let urls = [];
+    if (this.urlPopupFilterStatus === '' || this.urlPopupFilterStatus === 'not_indexed_yet') {
+      urls = this.urlPopupItems
+        .filter((item) => item?.index_status === 'not_indexed_yet' && item?.url)
+        .map((item) => item.url);
+    }
+
+    if (urls.length === 0) {
+      try {
+        const res = await fetch(`${this.urlPopupWebsite.list_url}?status=not_indexed_yet`, {
+          headers: { Accept: 'application/json' },
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.ok && Array.isArray(data.urls)) {
+          urls = data.urls.map((item) => item.url).filter(Boolean);
+        }
+      } catch {
+        urls = [];
+      }
+    }
+
+    if (urls.length === 0) {
+      window.dispatchEvent(
+        new CustomEvent('notify', {
+          detail: { message: 'Tidak ada URL berstatus Belum Terindeks untuk disalin.', type: 'error' },
+        })
+      );
+      return;
+    }
+
+    const text = urls.join('\n');
+    let copied = false;
+
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+        copied = true;
+      }
+    } catch {
+      copied = false;
+    }
+
+    if (!copied) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        copied = document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch {
+        copied = false;
+      }
+    }
+
+    window.dispatchEvent(
+      new CustomEvent('notify', {
+        detail: {
+          message: copied
+            ? `${urls.length} URL belum terindeks berhasil disalin ke clipboard.`
+            : 'Gagal menyalin ke clipboard browser.',
+          type: copied ? 'success' : 'error',
+        },
+      })
+    );
+  },
 }));
 
 Alpine.data('vpsPage', (config = {}) => ({

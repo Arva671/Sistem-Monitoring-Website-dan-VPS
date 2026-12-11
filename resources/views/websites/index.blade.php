@@ -370,7 +370,24 @@
                                 <td class="mono">{{ MonitorFormat::responseTime($website['response_time_ms']) }}</td>
                                 <td>
                                     <div class="table-actions" style="display: grid; grid-template-columns: repeat(3, max-content); gap: 6px; align-items: center; justify-content: start;" x-data="{ checkingRow: false }">
-                                        @if(!auth()->check() || auth()->user()->isAdmin())
+                                        <button
+                            type="button"
+                            class="button button-outline"
+                            x-show="Number(urlPopupSummary.not_indexed_yet || 0) > 0"
+                            x-cloak
+                            :disabled="urlPopupLoading"
+                            @click="copyNotIndexedUrls()"
+                            title="Salin semua URL yang berstatus Belum Terindeks ke clipboard"
+                            style="font-size: 12px;"
+                        >
+                            <svg aria-hidden="true" class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+                                <rect width="14" height="14" x="8" y="8" rx="2" ry="2"></rect>
+                                <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path>
+                            </svg>
+                            <span x-text="'Copy Belum Terindeks (' + Number(urlPopupSummary.not_indexed_yet || 0) + ')'">Copy Belum Terindeks</span>
+                        </button>
+
+                        @if(!auth()->check() || auth()->user()->isAdmin())
                                             <form
                                                 method="POST"
                                                 action="{{ route('websites.check', $website['id']) }}"
@@ -455,7 +472,24 @@
                                             </svg>
                                         </button>
 
-                                        @if(!auth()->check() || auth()->user()->isAdmin())
+                                        <button
+                            type="button"
+                            class="button button-outline"
+                            x-show="Number(urlPopupSummary.not_indexed_yet || 0) > 0"
+                            x-cloak
+                            :disabled="urlPopupLoading"
+                            @click="copyNotIndexedUrls()"
+                            title="Salin semua URL yang berstatus Belum Terindeks ke clipboard"
+                            style="font-size: 12px;"
+                        >
+                            <svg aria-hidden="true" class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+                                <rect width="14" height="14" x="8" y="8" rx="2" ry="2"></rect>
+                                <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path>
+                            </svg>
+                            <span x-text="'Copy Belum Terindeks (' + Number(urlPopupSummary.not_indexed_yet || 0) + ')'">Copy Belum Terindeks</span>
+                        </button>
+
+                        @if(!auth()->check() || auth()->user()->isAdmin())
                                             <button
                                                 type="button"
                                                 class="icon-button"
@@ -1126,6 +1160,23 @@
                                 <path d="m6.5 9 5.5 5.5L17.5 9"></path>
                             </svg>
                         </span>
+
+                        <button
+                            type="button"
+                            class="button button-outline"
+                            x-show="Number(urlPopupSummary.not_indexed_yet || 0) > 0"
+                            x-cloak
+                            :disabled="urlPopupLoading"
+                            @click="copyNotIndexedUrls()"
+                            title="Salin semua URL yang berstatus Belum Terindeks ke clipboard"
+                            style="font-size: 12px;"
+                        >
+                            <svg aria-hidden="true" class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+                                <rect width="14" height="14" x="8" y="8" rx="2" ry="2"></rect>
+                                <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path>
+                            </svg>
+                            <span x-text="'Copy Belum Terindeks (' + Number(urlPopupSummary.not_indexed_yet || 0) + ')'">Copy Belum Terindeks</span>
+                        </button>
 
                         @if(!auth()->check() || auth()->user()->isAdmin())
                             <button
