@@ -30,6 +30,7 @@ class SeoUrlDiscoveryTest extends TestCase
             ),
             'https://smart-blog.example.com/custom-sitemap-index.xml' => Http::response(
                 '<?xml version="1.0" encoding="UTF-8"?><sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+                .'<sitemap><loc>https://smart-blog.example.com/page-sitemap.xml</loc></sitemap>'
                 .'<sitemap><loc>https://smart-blog.example.com/attachment-sitemap.xml</loc></sitemap>'
                 .'<sitemap><loc>https://smart-blog.example.com/author-sitemap.xml</loc></sitemap>'
                 .'<sitemap><loc>https://smart-blog.example.com/tag-sitemap.xml</loc></sitemap>'
@@ -63,7 +64,8 @@ class SeoUrlDiscoveryTest extends TestCase
         $this->assertContains('https://smart-blog.example.com/artikel/panduan-seo', $storedUrls);
         $this->assertCount(2, $storedUrls);
 
-        Http::assertNotSent(fn ($req) => str_contains($req->url(), 'attachment-sitemap.xml')
+        Http::assertNotSent(fn ($req) => str_contains($req->url(), 'page-sitemap.xml')
+            || str_contains($req->url(), 'attachment-sitemap.xml')
             || str_contains($req->url(), 'author-sitemap.xml')
             || str_contains($req->url(), 'tag-sitemap.xml'));
     }
@@ -151,9 +153,10 @@ class SeoUrlDiscoveryTest extends TestCase
 
         $this->assertContains('https://wp-nositemap.example.com/', $storedUrls);
         $this->assertContains('https://wp-nositemap.example.com/berita-terbaru', $storedUrls);
-        $this->assertContains('https://wp-nositemap.example.com/tentang-kami', $storedUrls);
-        $this->assertCount(3, $storedUrls);
+        $this->assertNotContains('https://wp-nositemap.example.com/tentang-kami', $storedUrls);
+        $this->assertCount(2, $storedUrls);
 
+        Http::assertNotSent(fn ($req) => str_contains($req->url(), '/wp-json/wp/v2/pages'));
         Http::assertNotSent(fn ($req) => $req->url() === 'https://wp-nositemap.example.com/berita-terbaru');
     }
 

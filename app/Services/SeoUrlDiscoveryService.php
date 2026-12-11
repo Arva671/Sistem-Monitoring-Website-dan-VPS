@@ -11,11 +11,11 @@ use Throwable;
 class SeoUrlDiscoveryService
 {
     /**
-     * Boundary-aware sub-sitemap exclusion pattern: matches taxonomy/media/author sitemaps
-     * (e.g. tag-sitemap.xml, post_tag-sitemap.xml, wp-sitemap-users-1.xml, image-sitemap.xml)
+     * Boundary-aware sub-sitemap exclusion pattern: matches page/taxonomy/media/author sitemaps
+     * (e.g. page-sitemap.xml, wp-sitemap-posts-page-1.xml, tag-sitemap.xml, image-sitemap.xml)
      * without false-matching words like heritage, baggage, stage, pilgrimage, authority, or tagihan.
      */
-    private const EXCLUDED_SUB_SITEMAP_REGEX = '/(?:^|[\/_.-])(?:attachments?|images?|videos?|authors?|post_tag|tags?|categories|category|users?|taxonom(?:y|ies))(?:[\/_.-]|\d+\.xml(?:\.gz)?$|\.xml(?:\.gz)?$|$)/i';
+    private const EXCLUDED_SUB_SITEMAP_REGEX = '/(?:^|[\/_.-])(?:pages?|attachments?|images?|videos?|authors?|post_tag|tags?|categories|category|users?|taxonom(?:y|ies))(?:[\/_.-]|\d+\.xml(?:\.gz)?$|\.xml(?:\.gz)?$|$)/i';
 
     private const EXCLUDED_ASSET_EXTENSIONS = [
         'jpg', 'jpeg', 'png', 'gif', 'webp', 'svg', 'ico', 'avif', 'bmp', 'tiff',
@@ -354,7 +354,7 @@ class SeoUrlDiscoveryService
     }
 
     /**
-     * Layer 2: WordPress REST API fallback (/wp-json/wp/v2/posts & /pages).
+     * Layer 2: WordPress REST API fallback (/wp-json/wp/v2/posts only — excludes pages & media).
      *
      * @return array<string, array{url: string, lastmod: ?string, priority: ?string, in_sitemap: bool}>
      */
@@ -363,7 +363,6 @@ class SeoUrlDiscoveryService
         $collected = [];
         $endpoints = [
             $origin.'/wp-json/wp/v2/posts?per_page=100&_fields=link,modified',
-            $origin.'/wp-json/wp/v2/pages?per_page=100&_fields=link,modified',
         ];
 
         foreach ($endpoints as $endpoint) {
