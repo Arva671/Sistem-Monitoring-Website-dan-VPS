@@ -636,12 +636,14 @@
                         <label class="field">
                             <span>URL Target Website</span>
                             <input
-                                type="url"
+                                type="text"
+                                inputmode="url"
                                 name="url"
                                 class="mono"
                                 required
                                 placeholder="https://domain-target.co.id"
                                 x-model="url"
+                                @blur="if (url && !/^https?:\/\//i.test(url.trim())) url = 'https://' + url.trim()"
                             />
                         </label>
 
@@ -730,13 +732,15 @@
                             <label class="field">
                                 <span>URL Endpoint Login / Register</span>
                                 <input
-                                    type="url"
+                                    type="text"
+                                    inputmode="url"
                                     name="login_endpoint_url"
                                     class="mono"
                                     :required="checkCategory === 'live_and_system'"
                                     :disabled="checkCategory !== 'live_and_system'"
                                     placeholder="https://domain-target.co.id/api/v1/auth/login"
                                     x-model="loginEndpointUrl"
+                                    @blur="if (loginEndpointUrl && !/^https?:\/\//i.test(loginEndpointUrl.trim())) loginEndpointUrl = 'https://' + loginEndpointUrl.trim()"
                                 />
                             </label>
 
