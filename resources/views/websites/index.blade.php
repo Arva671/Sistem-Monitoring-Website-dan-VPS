@@ -1185,6 +1185,23 @@
                             </button>
                         @endif
 
+                        @if(!auth()->check() || auth()->user()->isAdmin())
+                            <button
+                                type="button"
+                                class="button button-outline"
+                                x-show="!isCurrentPopupBatchChecking && Number(urlPopupSummary.not_indexed_yet || 0) > 0"
+                                x-cloak
+                                :disabled="urlPopupDiscovering || urlPopupLoading"
+                                @click="requestBatchCheckSeoUrls(false, 'not_indexed_yet')"
+                                title="Cek ulang hanya URL yang berstatus Belum Terindeks (hemat kuota GSC)"
+                            >
+                                <svg aria-hidden="true" class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+                                    <path d="M19.5 10A7.7 7.7 0 0 0 6 6.5L4 9m0 0V4m0 5h5m-4.5 5A7.7 7.7 0 0 0 18 17.5l2-2.5m0 0v5m0-5h-5"></path>
+                                </svg>
+                                <span x-text="'Cek Belum Terindeks (' + Number(urlPopupSummary.not_indexed_yet || 0) + ')'">Cek Belum Terindeks</span>
+                            </button>
+                        @endif
+
                         <button
                             type="button"
                             class="button button-outline"

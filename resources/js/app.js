@@ -921,7 +921,7 @@ Alpine.data('websitePage', (config = {}) => ({
     this.syncBackgroundHoldFlag();
   },
 
-  requestBatchCheckSeoUrls(forceAll = false) {
+  requestBatchCheckSeoUrls(forceAll = false, statusFilter = '') {
     if (this.urlPopupLoading || this.urlPopupDiscovering || !this.urlPopupWebsite) return;
     if (this.isCurrentPopupBatchChecking) return;
 
@@ -930,9 +930,9 @@ Alpine.data('websitePage', (config = {}) => ({
       const activeName = this.urlBatchWebsite?.name || 'website lain';
       const existingIdx = this.urlBatchQueue.findIndex((q) => q.website?.id === target.id);
       if (existingIdx !== -1) {
-        this.urlBatchQueue.splice(existingIdx, 1, { website: target, forceAll });
+        this.urlBatchQueue.splice(existingIdx, 1, { website: target, forceAll, statusFilter });
       } else {
-        this.urlBatchQueue.push({ website: target, forceAll });
+        this.urlBatchQueue.push({ website: target, forceAll, statusFilter });
       }
 
       window.dispatchEvent(
@@ -946,30 +946,34 @@ Alpine.data('websitePage', (config = {}) => ({
       return;
     }
 
-    if (forceAll) {
+    if (forceAll && !statusFilter) {
       this.confirmResetBatchModal = true;
       return;
     }
-    this.startBatchCheckSeoUrls(false);
+    this.startBatchCheckSeoUrls(forceAll, null, statusFilter);
   },
 
   confirmResetAndStartBatch() {
     this.confirmResetBatchModal = false;
-    this.startBatchCheckSeoUrls(true);
+    this.startBatchCheckSeoUrls(true, null, '');
   },
 
-  async startBatchCheckSeoUrls(forceAll = false, targetWebsite = null) {
+  async startBatchCheckSeoUrls(forceAll = false, targetWebsite = null, statusFilter = '') {
     const batchWebsite = targetWebsite || this.urlPopupWebsite;
     if (this.urlPopupBatchChecking || !batchWebsite) return;
     if (!targetWebsite && (this.urlPopupLoading || this.urlPopupDiscovering)) return;
 
     const isViewingTarget = this.urlPopupWebsite?.id === batchWebsite.id;
     const pendingCount = isViewingTarget ? Number(this.urlPopupSummary?.pending || 0) : 1;
-    const resumePendingOnly = !forceAll && pendingCount > 0;
+    const resumePendingOnly = !statusFilter && !forceAll && pendingCount > 0;
 
     let queue = [];
     if (isViewingTarget) {
-      if (resumePendingOnly) {
+      if (statusFilter) {
+        queue = this.urlPopupItems.filter(
+          (item) => Boolean(item?.check_url) && item.index_status === statusFilter
+        );
+      } else if (resumePendingOnly) {
         queue = this.urlPopupItems.filter(
           (item) => Boolean(item?.check_url) && (item.index_status || 'pending') === 'pending'
         );
@@ -980,14 +984,16 @@ Alpine.data('websitePage', (config = {}) => ({
 
     if (queue.length === 0 && batchWebsite?.list_url) {
       try {
-        const qs = resumePendingOnly ? '?status=pending' : '';
+        const qs = statusFilter
+          ? `?status=${encodeURIComponent(statusFilter)}`
+          : (resumePendingOnly ? '?status=pending' : '');
         const res = await fetch(`${batchWebsite.list_url}${qs}`, {
           headers: { Accept: 'application/json' },
         });
         const payload = await res.json().catch(() => ({}));
         if (res.ok && payload.ok && Array.isArray(payload.urls)) {
           queue = payload.urls.filter((item) => Boolean(item?.check_url));
-          if (queue.length === 0 && resumePendingOnly) {
+          if (queue.length === 0 && resumePendingOnly && !statusFilter) {
             const allRes = await fetch(batchWebsite.list_url, {
               headers: { Accept: 'application/json' },
             });
@@ -1111,7 +1117,7 @@ Alpine.data('websitePage', (config = {}) => ({
         const nextJob = this.urlBatchQueue.shift();
         if (nextJob?.website) {
           setTimeout(() => {
-            this.startBatchCheckSeoUrls(Boolean(nextJob.forceAll), nextJob.website);
+            this.startBatchCheckSeoUrls(Boolean(nextJob.forceAll), nextJob.website, nextJob.statusFilter || '');
           }, 250);
         }
       }
