@@ -341,18 +341,15 @@ class WebsiteController extends Controller
 
         $baseQuery = SeoUrl::query()->where('seo_property_id', $property->id);
 
-        $summary = [
-            'total' => (clone $baseQuery)->count(),
-            'indexed' => (clone $baseQuery)->where('index_status', 'indexed')->count(),
-            'indexable' => (clone $baseQuery)->where('index_status', 'indexable')->count(),
-            'not_indexed_yet' => (clone $baseQuery)->where('index_status', 'not_indexed_yet')->count(),
-            'blocked_technical' => (clone $baseQuery)->where('index_status', 'blocked_technical')->count(),
-            'deindexed' => (clone $baseQuery)->where('index_status', 'deindexed')->count(),
-            'pending' => (clone $baseQuery)->where('index_status', 'pending')->count(),
-        ];
+        [$summary, $newlyIndexedIds] = $this->buildSeoUrlsSummary($property->id);
+        $newlyIndexedLookup = array_flip($newlyIndexedIds);
 
         $urls = (clone $baseQuery)
             ->with('latestCheck')
+            ->when(
+                $statusFilter === 'newly_indexed',
+                fn (Builder $q) => $q->whereIn('id', $newlyIndexedIds === [] ? [-1] : $newlyIndexedIds)
+            )
             ->when(
                 in_array($statusFilter, ['indexed', 'indexable', 'not_indexed_yet', 'blocked_technical', 'deindexed', 'pending'], true),
                 fn (Builder $q) => $q->where('index_status', $statusFilter)
@@ -369,7 +366,7 @@ class WebsiteController extends Controller
             ->orderBy('id')
             ->limit(2000)
             ->get()
-            ->map(fn (SeoUrl $url): array => $this->formatSeoUrlItem($website, $url))
+            ->map(fn (SeoUrl $url): array => $this->formatSeoUrlItem($website, $url, isset($newlyIndexedLookup[$url->id])))
             ->values()
             ->all();
 
@@ -540,18 +537,9 @@ class WebsiteController extends Controller
         $freshUrl = $seoUrl->fresh(['latestCheck']);
 
         if ($request->expectsJson()) {
-            $baseQuery = SeoUrl::query()->where('seo_property_id', $property->id);
-            $summary = [
-                'total' => (clone $baseQuery)->count(),
-                'indexed' => (clone $baseQuery)->where('index_status', 'indexed')->count(),
-                'indexable' => (clone $baseQuery)->where('index_status', 'indexable')->count(),
-                'not_indexed_yet' => (clone $baseQuery)->where('index_status', 'not_indexed_yet')->count(),
-                'blocked_technical' => (clone $baseQuery)->where('index_status', 'blocked_technical')->count(),
-                'deindexed' => (clone $baseQuery)->where('index_status', 'deindexed')->count(),
-                'pending' => (clone $baseQuery)->where('index_status', 'pending')->count(),
-            ];
-
-            $item = $this->formatSeoUrlItem($website, $freshUrl ?? $seoUrl);
+            [$summary, $newlyIndexedIds] = $this->buildSeoUrlsSummary($property->id);
+            $targetModel = $freshUrl ?? $seoUrl;
+            $item = $this->formatSeoUrlItem($website, $targetModel, in_array($targetModel->id, $newlyIndexedIds, true));
 
             return response()->json([
                 'ok' => true,
@@ -978,11 +966,38 @@ class WebsiteController extends Controller
     }
 
     /**
+     * @return array{0: array<string, int>, 1: array<int, int>}
+     */
+    protected function buildSeoUrlsSummary(int $propertyId): array
+    {
+        $baseQuery = SeoUrl::query()->where('seo_property_id', $propertyId);
+
+        $newlyIndexedIds = SeoUrl::query()
+            ->where('seo_property_id', $propertyId)
+            ->where('index_status', 'indexed')
+            ->whereHas('checks', fn (Builder $cq) => $cq->whereIn('index_status', ['not_indexed_yet', 'deindexed']))
+            ->pluck('id')
+            ->map(fn (mixed $id): int => (int) $id)
+            ->all();
+
+        return [[
+            'total' => (clone $baseQuery)->count(),
+            'indexed' => (clone $baseQuery)->where('index_status', 'indexed')->count(),
+            'newly_indexed' => count($newlyIndexedIds),
+            'indexable' => (clone $baseQuery)->where('index_status', 'indexable')->count(),
+            'not_indexed_yet' => (clone $baseQuery)->where('index_status', 'not_indexed_yet')->count(),
+            'blocked_technical' => (clone $baseQuery)->where('index_status', 'blocked_technical')->count(),
+            'deindexed' => (clone $baseQuery)->where('index_status', 'deindexed')->count(),
+            'pending' => (clone $baseQuery)->where('index_status', 'pending')->count(),
+        ], $newlyIndexedIds];
+    }
+
+    /**
      * Format a discovered/monitored SeoUrl row for lazy-loaded popup rendering.
      *
      * @return array<string, mixed>
      */
-    protected function formatSeoUrlItem(Website $website, SeoUrl $seoUrl): array
+    protected function formatSeoUrlItem(Website $website, SeoUrl $seoUrl, bool $isNewlyIndexed = false): array
     {
         $latestCheck = $seoUrl->latestCheck;
         $parts = parse_url((string) $seoUrl->url);
@@ -1037,6 +1052,7 @@ class WebsiteController extends Controller
             'source' => $seoUrl->source,
             'source_label' => $sourceLabel,
             'index_status' => $seoUrl->index_status,
+            'is_newly_indexed' => $isNewlyIndexed,
             'coverage_state' => $seoUrl->coverage_state,
             'status_label' => $statusLabel,
             'status_tone' => $statusTone,

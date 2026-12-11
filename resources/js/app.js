@@ -495,7 +495,7 @@ Alpine.data('websitePage', (config = {}) => ({
   urlPopupWebsite: null,
   urlPopupItems: [],
   urlPopupSitemaps: [],
-  urlPopupSummary: { total: 0, indexed: 0, indexable: 0, not_indexed_yet: 0, blocked_technical: 0, deindexed: 0, pending: 0 },
+  urlPopupSummary: { total: 0, indexed: 0, newly_indexed: 0, indexable: 0, not_indexed_yet: 0, blocked_technical: 0, deindexed: 0, pending: 0 },
   urlPopupFilterStatus: '',
   urlPopupSearch: '',
   urlPopupLoading: false,
@@ -727,7 +727,7 @@ Alpine.data('websitePage', (config = {}) => ({
     this.urlPopupSitemaps = Array.isArray(website.sitemap_urls) ? website.sitemap_urls : [];
     this.urlPopupFilterStatus = '';
     this.urlPopupSearch = '';
-    this.urlPopupSummary = { total: 0, indexed: 0, indexable: 0, not_indexed_yet: 0, blocked_technical: 0, deindexed: 0, pending: 0 };
+    this.urlPopupSummary = { total: 0, indexed: 0, newly_indexed: 0, indexable: 0, not_indexed_yet: 0, blocked_technical: 0, deindexed: 0, pending: 0 };
     await this.fetchUrlPopupList(false);
   },
 
@@ -1182,6 +1182,54 @@ Alpine.data('websitePage', (config = {}) => ({
       new CustomEvent('notify', {
         detail: {
           message: copied ? `URL disalin: ${url}` : 'Gagal menyalin URL ke clipboard.',
+          type: copied ? 'success' : 'error',
+        },
+      })
+    );
+  },
+
+  async copyNewlyIndexedUrls() {
+    if (!this.urlPopupWebsite?.list_url) return;
+
+    let rows = [];
+    if (this.urlPopupFilterStatus === 'newly_indexed') {
+      rows = this.urlPopupItems.filter((item) => Boolean(item?.url));
+    } else if (this.urlPopupFilterStatus === '' || this.urlPopupFilterStatus === 'indexed') {
+      rows = this.urlPopupItems.filter((item) => Boolean(item?.is_newly_indexed) && item?.url);
+    }
+
+    if (rows.length === 0) {
+      try {
+        const res = await fetch(`${this.urlPopupWebsite.list_url}?status=newly_indexed`, {
+          headers: { Accept: 'application/json' },
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.ok && Array.isArray(data.urls)) {
+          rows = data.urls.filter((item) => Boolean(item?.url));
+        }
+      } catch {
+        rows = [];
+      }
+    }
+
+    if (rows.length === 0) {
+      window.dispatchEvent(
+        new CustomEvent('notify', {
+          detail: { message: 'Belum ada URL yang baru berubah menjadi terindeks.', type: 'error' },
+        })
+      );
+      return;
+    }
+
+    const text = rows.map((item) => item.url).join('\n');
+    const copied = await this.copyTextToClipboard(text);
+
+    window.dispatchEvent(
+      new CustomEvent('notify', {
+        detail: {
+          message: copied
+            ? `${rows.length} URL baru terindeks berhasil disalin ke clipboard.`
+            : 'Gagal menyalin ke clipboard browser.',
           type: copied ? 'success' : 'error',
         },
       })

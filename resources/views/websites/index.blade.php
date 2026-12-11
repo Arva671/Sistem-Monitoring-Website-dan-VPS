@@ -1074,6 +1074,9 @@
                         <button type="button" class="seo-sum-pill tone-ok" :class="urlPopupFilterStatus === 'indexed' ? 'is-active' : ''" @click="setUrlPopupStatus('indexed')">
                             Terindeks GSC <strong class="mono" x-text="urlPopupSummary.indexed">0</strong>
                         </button>
+                        <button type="button" class="seo-sum-pill tone-ok" :class="urlPopupFilterStatus === 'newly_indexed' ? 'is-active' : ''" @click="setUrlPopupStatus('newly_indexed')" title="URL yang sebelumnya belum terindeks dan kini sudah terindeks Google">
+                            Baru Terindeks <strong class="mono" x-text="urlPopupSummary.newly_indexed || 0">0</strong>
+                        </button>
                         <button type="button" class="seo-sum-pill tone-ok" :class="urlPopupFilterStatus === 'indexable' ? 'is-active' : ''" @click="setUrlPopupStatus('indexable')">
                             Indexable OK <strong class="mono" x-text="urlPopupSummary.indexable">0</strong>
                         </button>
@@ -1116,6 +1119,7 @@
                             >
                                 <option value="">Semua Status</option>
                                 <option value="indexed">Terindeks GSC</option>
+                                <option value="newly_indexed">Baru Terindeks (Tadinya Belum)</option>
                                 <option value="indexable">Indexable (Teknis OK)</option>
                                 <option value="not_indexed_yet">Belum Terindeks</option>
                                 <option value="blocked_technical">Diblokir Teknis / Web Pribadi</option>
@@ -1205,6 +1209,22 @@
                         <button
                             type="button"
                             class="button button-outline"
+                            x-show="Number(urlPopupSummary.newly_indexed || 0) > 0"
+                            x-cloak
+                            :disabled="urlPopupLoading"
+                            @click="copyNewlyIndexedUrls()"
+                            title="Salin semua URL yang baru berubah menjadi Terindeks untuk update laporan"
+                        >
+                            <svg aria-hidden="true" class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+                                <rect width="14" height="14" x="8" y="8" rx="2" ry="2"></rect>
+                                <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path>
+                            </svg>
+                            <span x-text="'Copy Baru Terindeks (' + Number(urlPopupSummary.newly_indexed || 0) + ')'">Copy Baru Terindeks</span>
+                        </button>
+
+                        <button
+                            type="button"
+                            class="button button-outline"
                             x-show="Number(urlPopupSummary.not_indexed_yet || 0) > 0"
                             x-cloak
                             :disabled="urlPopupLoading"
@@ -1276,6 +1296,7 @@
                                                     <span class="status-dot"></span>
                                                     <span x-text="item.status_label"></span>
                                                 </span>
+                                                <span class="badge tone-ok" x-show="item.is_newly_indexed" style="margin-left: 4px; font-size: 10px;">Baru Terindeks</span>
                                                 <span class="cell-sub" x-show="item.detail_hint" x-text="item.detail_hint"></span>
                                             </td>
                                             <td class="mono" style="font-size: 11px; white-space: nowrap;" x-text="item.formatted_last_checked"></td>
