@@ -275,7 +275,10 @@ class SeoUrlDiscoveryService
         $prioritySitemaps = [];
 
         foreach ($property->extractedSitemapUrls() as $savedSitemap) {
-            $prioritySitemaps[] = $savedSitemap;
+            $isUserSingleSitemap = ! empty($property->sitemap_url) && trim((string) $property->sitemap_url) === $savedSitemap;
+            if ($isUserSingleSitemap || ! $this->isExcludedSubSitemap($savedSitemap)) {
+                $prioritySitemaps[] = $savedSitemap;
+            }
         }
 
         if (! empty($directSitemapUrl)) {
@@ -283,7 +286,9 @@ class SeoUrlDiscoveryService
         }
 
         foreach ($this->fetchRobotsSitemapDirectives($origin) as $robotsSitemap) {
-            $prioritySitemaps[] = $robotsSitemap;
+            if (! $this->isExcludedSubSitemap($robotsSitemap)) {
+                $prioritySitemaps[] = $robotsSitemap;
+            }
         }
 
         $fallbackSitemaps = [];
@@ -301,7 +306,7 @@ class SeoUrlDiscoveryService
 
         $prioritySitemaps = array_values(array_unique(array_filter($prioritySitemaps)));
         $fallbackSitemaps = array_values(array_unique(array_filter(array_diff($fallbackSitemaps, $prioritySitemaps))));
-        $explicitSitemaps = array_filter(array_merge($property->extractedSitemapUrls(), [$directSitemapUrl]));
+        $explicitSitemaps = array_filter([trim((string) $property->sitemap_url), $directSitemapUrl]);
         $deadline = microtime(true) + 15.0;
 
         $visited = [];
