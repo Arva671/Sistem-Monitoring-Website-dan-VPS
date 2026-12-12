@@ -507,7 +507,25 @@ Alpine.data('websitePage', (config = {}) => ({
   urlPopupBatchTotal: 0,
   urlBatchWebsite: null,
   urlBatchQueue: [],
+  urlPopupListAbortController: null,
   confirmResetBatchModal: false,
+
+  get filteredUrlPopupItems() {
+    const q = String(this.urlPopupSearch || '').trim().toLowerCase();
+    if (!q) {
+      return this.urlPopupItems;
+    }
+
+    return this.urlPopupItems.filter((item) => {
+      const path = String(item?.path || '').toLowerCase();
+      const url = String(item?.url || '').toLowerCase();
+      const hint = String(item?.detail_hint || '').toLowerCase();
+      const coverage = String(item?.coverage_state || '').toLowerCase();
+      const label = String(item?.status_label || '').toLowerCase();
+
+      return path.includes(q) || url.includes(q) || hint.includes(q) || coverage.includes(q) || label.includes(q);
+    });
+  },
 
   get isCurrentPopupBatchChecking() {
     return Boolean(
@@ -750,6 +768,12 @@ Alpine.data('websitePage', (config = {}) => ({
       this.urlPopupLoading = true;
     }
 
+    if (this.urlPopupListAbortController) {
+      this.urlPopupListAbortController.abort();
+    }
+    const listController = new AbortController();
+    this.urlPopupListAbortController = listController;
+
     try {
       const params = new URLSearchParams();
       if (this.urlPopupFilterStatus) params.set('status', this.urlPopupFilterStatus);
@@ -757,7 +781,10 @@ Alpine.data('websitePage', (config = {}) => ({
 
       const qs = params.toString();
       const targetUrl = qs ? `${this.urlPopupWebsite.list_url}?${qs}` : this.urlPopupWebsite.list_url;
-      const response = await fetch(targetUrl, { headers: { Accept: 'application/json' } });
+      const response = await fetch(targetUrl, {
+        headers: { Accept: 'application/json' },
+        signal: listController.signal,
+      });
       const data = await response.json().catch(() => ({}));
 
       if (response.ok && data.ok) {
@@ -783,7 +810,10 @@ Alpine.data('websitePage', (config = {}) => ({
           }
         }
       }
-    } catch {
+    } catch (err) {
+      if (err?.name === 'AbortError') {
+        return;
+      }
       if (!silent) {
         window.dispatchEvent(
           new CustomEvent('notify', {
