@@ -498,6 +498,7 @@ Alpine.data('websitePage', (config = {}) => ({
   urlPopupSummary: { total: 0, indexed: 0, newly_indexed: 0, indexable: 0, not_indexed_yet: 0, blocked_technical: 0, deindexed: 0, pending: 0 },
   urlPopupFilterStatus: '',
   urlPopupSearch: '',
+  urlPopupStartNumber: 1,
   urlPopupLoading: false,
   urlPopupDiscovering: false,
   checkingSeoUrlId: null,
@@ -509,6 +510,11 @@ Alpine.data('websitePage', (config = {}) => ({
   urlBatchQueue: [],
   urlPopupListAbortController: null,
   confirmResetBatchModal: false,
+
+  get normalizedUrlStartNumber() {
+    const n = parseInt(this.urlPopupStartNumber, 10);
+    return Number.isFinite(n) && n >= 1 ? n : 1;
+  },
 
   get filteredUrlPopupItems() {
     const q = String(this.urlPopupSearch || '').trim().toLowerCase();

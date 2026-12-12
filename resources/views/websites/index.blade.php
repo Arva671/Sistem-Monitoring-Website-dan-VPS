@@ -1130,6 +1130,22 @@
                             </svg>
                         </span>
 
+                        <label
+                            style="display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; height: 36px; border: 1px solid var(--line); border-radius: 10px; background: #ffffff; font-size: 12px; color: var(--muted);"
+                            title="Atur nomor urut awal di sebelah kiri Path / URL agar sesuai dengan baris Google Sheets"
+                        >
+                            <span>Mulai No.</span>
+                            <input
+                                type="number"
+                                min="1"
+                                step="1"
+                                x-model.number="urlPopupStartNumber"
+                                aria-label="Mulai nomor urut URL"
+                                class="mono"
+                                style="width: 56px; border: 0; outline: 0; padding: 0; font-size: 12.5px; font-weight: 600; color: var(--ink); background: transparent;"
+                            />
+                        </label>
+
                         @if(!auth()->check() || auth()->user()->isAdmin())
                             <button
                                 type="button"
@@ -1267,6 +1283,7 @@
                             <table class="seo-url-table">
                                 <thead>
                                     <tr>
+                                        <th style="width: 56px; text-align: center;">No</th>
                                         <th>Path / URL</th>
                                         <th>Status Indexing</th>
                                         <th>Terakhir Cek</th>
@@ -1274,8 +1291,9 @@
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    <template x-for="item in filteredUrlPopupItems" :key="item.id">
+                                    <template x-for="(item, idx) in filteredUrlPopupItems" :key="item.id">
                                         <tr>
+                                            <td class="mono" style="text-align: center; font-size: 12px; font-weight: 600; color: var(--muted); white-space: nowrap;" x-text="normalizedUrlStartNumber + idx"></td>
                                             <td>
                                                 <button
                                                     type="button"
