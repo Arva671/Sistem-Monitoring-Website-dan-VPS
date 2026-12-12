@@ -1103,9 +1103,8 @@
                             <input
                                 type="search"
                                 x-model="urlPopupSearch"
-                                @input.debounce.200ms="fetchUrlPopupList()"
-                                @search="fetchUrlPopupList()"
-                                @keydown.enter.prevent="fetchUrlPopupList()"
+                                @search="fetchUrlPopupList(true)"
+                                @keydown.enter.prevent="fetchUrlPopupList(true)"
                                 placeholder="Cari path URL (misal: /layanan, /artikel)..."
                                 aria-label="Cari path URL"
                             />
@@ -1257,14 +1256,14 @@
                             </div>
                         </template>
 
-                        <template x-if="!urlPopupLoading && !urlPopupDiscovering && urlPopupItems.length === 0">
+                        <template x-if="!urlPopupLoading && !urlPopupDiscovering && filteredUrlPopupItems.length === 0">
                             <div class="seo-url-empty">
                                 <strong>Belum ada URL pada filter ini</strong>
-                                <p>Klik tombol <strong>Reload &amp; Cek URL Baru</strong> di atas untuk mengekstrak URL dari sitemap website.</p>
+                                <p x-text="urlPopupSearch.trim() ? 'Tidak ada URL yang cocok dengan kata kunci pencarian tersebut.' : 'Klik tombol Reload & Cek URL Baru di atas untuk mengekstrak URL dari sitemap website.'"></p>
                             </div>
                         </template>
 
-                        <template x-if="urlPopupItems.length > 0">
+                        <template x-if="filteredUrlPopupItems.length > 0">
                             <table class="seo-url-table">
                                 <thead>
                                     <tr>
@@ -1275,7 +1274,7 @@
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    <template x-for="item in urlPopupItems" :key="item.id">
+                                    <template x-for="item in filteredUrlPopupItems" :key="item.id">
                                         <tr>
                                             <td>
                                                 <button
