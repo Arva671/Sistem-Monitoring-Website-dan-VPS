@@ -203,6 +203,13 @@ class WebsiteController extends Controller
     public function store(StoreWebsiteRequest $request): RedirectResponse
     {
         $validated = $request->validated();
+        $rawInputUrl = trim((string) $validated['url']);
+        $normalizedHomeUrl = MonitorHttp::deriveContentHomepageUrl($rawInputUrl);
+        if (MonitorHttp::isXmlSitemapUrl($rawInputUrl) && empty($validated['sitemap_url'])) {
+            $validated['sitemap_url'] = $rawInputUrl;
+        }
+        $validated['url'] = $normalizedHomeUrl;
+
         $isSystemCheck = $validated['check_category'] === 'live_and_system';
         $hasSecondaryCheck = in_array($validated['check_category'], ['live_and_system', 'live_and_indexing'], true);
         $techStack = ! empty($validated['tech_stack'])
@@ -241,6 +248,13 @@ class WebsiteController extends Controller
     public function update(UpdateWebsiteRequest $request, Website $website): RedirectResponse
     {
         $validated = $request->validated();
+        $rawInputUrl = trim((string) $validated['url']);
+        $normalizedHomeUrl = MonitorHttp::deriveContentHomepageUrl($rawInputUrl);
+        if (MonitorHttp::isXmlSitemapUrl($rawInputUrl) && empty($validated['sitemap_url'])) {
+            $validated['sitemap_url'] = $rawInputUrl;
+        }
+        $validated['url'] = $normalizedHomeUrl;
+
         $isSystemCheck = $validated['check_category'] === 'live_and_system';
 
         $payload = [
@@ -336,6 +350,20 @@ class WebsiteController extends Controller
     {
         $property = $this->ensureSeoPropertyForWebsite($website);
         $this->seoUrlDiscoveryService->purgeXmlRowsFromProperty($property);
+
+        // Auto-heal: if only homepage (<=1 URL) is stored and it hasn't synced in the last 2 minutes, re-discover automatically
+        if (! app()->runningUnitTests()
+            && $website->check_category === 'live_and_indexing'
+            && $property->urls()->count() <= 1
+            && (! $property->last_synced_at || $property->last_synced_at->lt(now()->subMinutes(2)))
+        ) {
+            try {
+                $this->seoUrlDiscoveryService->discoverForWebsite($website);
+                $property = $property->fresh();
+            } catch (\Throwable) {
+                // Keep modal responsive if target site is temporarily unreachable
+            }
+        }
         $statusFilter = $request->string('status')->toString();
         $search = trim($request->string('search')->toString());
 

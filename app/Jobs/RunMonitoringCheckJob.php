@@ -2,9 +2,11 @@
 
 namespace App\Jobs;
 
+use App\Models\SeoProperty;
 use App\Models\VpsServer;
 use App\Models\Website;
 use App\Services\SeoIndexingService;
+use App\Services\SeoUrlDiscoveryService;
 use App\Services\VpsMonitorService;
 use App\Services\WebsiteMonitorService;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -26,12 +28,23 @@ class RunMonitoringCheckJob implements ShouldQueue
     public function handle(
         WebsiteMonitorService $websiteMonitorService,
         VpsMonitorService $vpsMonitorService,
-        SeoIndexingService $seoIndexingService
+        SeoIndexingService $seoIndexingService,
+        SeoUrlDiscoveryService $seoUrlDiscoveryService
     ): void {
         if ($this->targetType === 'website') {
             $website = Website::query()->find($this->targetId);
             if ($website) {
                 $websiteMonitorService->checkWebsite($website);
+                if (! app()->runningUnitTests() && $website->check_category === 'live_and_indexing') {
+                    $property = SeoProperty::query()->where('website_id', $website->id)->first();
+                    if ($property && $property->urls()->count() <= 1) {
+                        try {
+                            $seoUrlDiscoveryService->discoverForWebsite($website);
+                        } catch (\Throwable) {
+                            // Never fail monitoring check if discovery times out
+                        }
+                    }
+                }
             }
 
             return;

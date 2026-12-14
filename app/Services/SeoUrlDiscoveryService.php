@@ -334,7 +334,7 @@ class SeoUrlDiscoveryService
             }
         }
 
-        if ($collected !== []) {
+        if ($collected !== [] && count($collected) > 1) {
             $this->discoveredSitemapUrls = array_values(array_unique($this->discoveredSitemapUrls));
 
             return $collected;
@@ -539,6 +539,12 @@ class SeoUrlDiscoveryService
         try {
             $response = MonitorHttp::browser(8, 5)->get($sitemapUrl);
 
+            // Retry once on transient WAF/rate-limit/server errors for root sitemaps
+            if ($depth === 0 && ! $response->successful() && in_array($response->status(), [403, 429, 500, 502, 503, 504], true)) {
+                usleep(350000);
+                $response = MonitorHttp::browser(8, 5)->get($sitemapUrl);
+            }
+
             if (! $response->successful()) {
                 return;
             }
@@ -591,7 +597,7 @@ class SeoUrlDiscoveryService
     protected function fetchRobotsSitemapDirectives(string $origin): array
     {
         try {
-            $response = MonitorHttp::browser(6, 4)->get($origin.'/robots.txt');
+            $response = MonitorHttp::browser(4, 2)->get($origin.'/robots.txt');
 
             if (! $response->successful()) {
                 return [];
