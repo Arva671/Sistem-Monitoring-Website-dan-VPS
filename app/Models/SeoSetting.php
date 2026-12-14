@@ -27,18 +27,42 @@ class SeoSetting extends Model
         ];
     }
 
+    private const CONTAINER_CACHE_KEY = 'seo_setting.current_instance';
+
+    protected static function booted(): void
+    {
+        static::saved(fn () => static::flushCurrentCache());
+        static::deleted(fn () => static::flushCurrentCache());
+    }
+
+    public static function flushCurrentCache(): void
+    {
+        if (app()->bound(self::CONTAINER_CACHE_KEY)) {
+            app()->forgetInstance(self::CONTAINER_CACHE_KEY);
+        }
+    }
+
     public static function current(): self
     {
+        if (app()->bound(self::CONTAINER_CACHE_KEY)) {
+            return app()->make(self::CONTAINER_CACHE_KEY);
+        }
+
         $row = static::query()->first();
         if ($row !== null && ! empty($row->gsc_service_account_json)) {
+            app()->instance(self::CONTAINER_CACHE_KEY, $row);
+
             return $row;
         }
 
         $envJson = trim((string) config('services.gsc.service_account_json', ''));
 
-        return $row ?? new static([
+        $resolved = $row ?? new static([
             'gsc_service_account_json' => $envJson !== '' ? $envJson : null,
         ]);
+        app()->instance(self::CONTAINER_CACHE_KEY, $resolved);
+
+        return $resolved;
     }
 
     public function resolvedJson(): ?string

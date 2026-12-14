@@ -35,6 +35,11 @@ class SeoUrlDiscoveryService
      */
     protected array $discoveredSitemapUrls = [];
 
+    /**
+     * @var array<int, int>
+     */
+    protected array $blockedStatuses = [];
+
     public function __construct(
         protected SitemapWatcherService $sitemapWatcherService,
         protected SeoTechnicalAuditService $technicalAuditService
@@ -79,6 +84,7 @@ class SeoUrlDiscoveryService
             ];
         }
 
+        $this->blockedStatuses = [];
         $property = $this->ensurePropertyAndHomepage($website);
         $this->purgeXmlRowsFromProperty($property);
 
@@ -101,6 +107,24 @@ class SeoUrlDiscoveryService
             $candidates = $this->tryLightweightCrawlerDiscovery($contentHomeUrl, $baseHost, $maxUrls);
         }
 
+        if ($candidates === []) {
+            $wafBlocked = in_array(403, $this->blockedStatuses, true) || in_array(429, $this->blockedStatuses, true);
+
+            return [
+                'ok' => false,
+                'blocked_by_waf' => $wafBlocked,
+                'layer' => null,
+                'layer_label' => $wafBlocked ? 'Diblokir WAF / Cloudflare (HTTP 403)' : 'Tidak Ada Hasil',
+                'discovered' => 0,
+                'imported' => 0,
+                'updated' => 0,
+                'total_urls' => $property->urls()->count(),
+                'message' => $wafBlocked
+                    ? 'Gagal mengambil daftar URL karena server target memblokir akses (HTTP 403 / Cloudflare WAF terhadap IP hosting). Buka aplikasi dari localhost (127.0.0.1:8000) atau gunakan Import XML / Daftar URL di bawah.'
+                    : 'Tidak ditemukan URL Post/Artikel yang dapat diakses dari sitemap, WP REST API, maupun crawl halaman utama. Gunakan Import XML / Daftar URL bila perlu.',
+            ];
+        }
+
         $homepageUrl = SeoUrl::normalizeStoredUrl($contentHomeUrl);
         if (! isset($candidates[$homepageUrl]) && $this->isValidContentUrl($homepageUrl, $baseHost)) {
             $candidates[$homepageUrl] = [
@@ -108,19 +132,6 @@ class SeoUrlDiscoveryService
                 'lastmod' => null,
                 'priority' => null,
                 'in_sitemap' => $layer === 'sitemap',
-            ];
-        }
-
-        if (count($candidates) === 0) {
-            return [
-                'ok' => false,
-                'layer' => null,
-                'layer_label' => 'Tidak Ada Hasil',
-                'discovered' => 0,
-                'imported' => 0,
-                'updated' => 0,
-                'total_urls' => $property->urls()->count(),
-                'message' => 'Tidak ditemukan URL Post/Page yang dapat diakses dari sitemap, WP REST API, maupun crawl halaman utama.',
             ];
         }
 
@@ -368,25 +379,29 @@ class SeoUrlDiscoveryService
     protected function tryWordPressApiDiscovery(string $origin, string $baseHost, int $maxUrls): array
     {
         $collected = [];
-        $endpoints = [
-            $origin.'/wp-json/wp/v2/posts?per_page=100&_fields=link,modified',
-        ];
+        $maxPages = 5;
 
-        foreach ($endpoints as $endpoint) {
+        for ($page = 1; $page <= $maxPages; $page++) {
             if (count($collected) >= $maxUrls) {
                 break;
             }
+
+            $endpoint = $origin.'/wp-json/wp/v2/posts?per_page=100&_fields=link,modified'
+                .($page > 1 ? '&page='.$page : '');
 
             try {
                 $response = MonitorHttp::json(6, 4)->get($endpoint);
 
                 if (! $response->successful()) {
-                    continue;
+                    if (in_array($response->status(), [403, 429], true) || $response->status() >= 500) {
+                        $this->blockedStatuses[] = $response->status();
+                    }
+                    break;
                 }
 
                 $items = $response->json();
-                if (! is_array($items)) {
-                    continue;
+                if (! is_array($items) || $items === []) {
+                    break;
                 }
 
                 foreach ($items as $item) {
@@ -410,8 +425,13 @@ class SeoUrlDiscoveryService
                         break;
                     }
                 }
+
+                $totalPages = (int) ($response->header('X-WP-TotalPages') ?: 1);
+                if (count($items) < 100 || $page >= $totalPages) {
+                    break;
+                }
             } catch (Throwable) {
-                continue;
+                break;
             }
         }
 
@@ -450,6 +470,9 @@ class SeoUrlDiscoveryService
                 $response = MonitorHttp::browser(5, 3)->get($pageUrl);
 
                 $status = $response->status();
+                if (in_array($status, [403, 429], true) || $status >= 500) {
+                    $this->blockedStatuses[] = $status;
+                }
                 if ($status >= 200 && $status < 400 && $this->isValidContentUrl($pageUrl, $baseHost)) {
                     $discovered[$pageUrl] = [
                         'url' => $pageUrl,
@@ -546,6 +569,10 @@ class SeoUrlDiscoveryService
             }
 
             if (! $response->successful()) {
+                if (in_array($response->status(), [403, 429], true) || $response->status() >= 500) {
+                    $this->blockedStatuses[] = $response->status();
+                }
+
                 return;
             }
 
@@ -765,6 +792,68 @@ class SeoUrlDiscoveryService
             : '';
 
         return $scheme.'://'.$host.$portSuffix;
+    }
+
+    /**
+     * Extract valid same-domain content URLs from raw sitemap XML or pasted text/TSV lines.
+     *
+     * @return array<string, array{url: string, lastmod: ?string, priority: ?string, in_sitemap: bool}>
+     */
+    public function extractCandidatesFromRawInput(string $rawInput, string $websiteUrl, int $maxUrls = 5000): array
+    {
+        $baseUrl = MonitorHttp::deriveContentHomepageUrl($websiteUrl);
+        $baseHost = $this->normalizeHost($baseUrl);
+        if ($baseHost === '') {
+            return [];
+        }
+
+        $candidates = [];
+        $trimmed = trim($rawInput);
+        if ($trimmed === '') {
+            return [];
+        }
+
+        if (str_contains($trimmed, '<loc>') || str_contains($trimmed, '<urlset')) {
+            $parsed = $this->sitemapWatcherService->parseSitemapXmlDetailed($trimmed, $baseUrl);
+            foreach ($parsed['entries'] as $entry) {
+                $normalized = $this->sanitizeAndNormalizeUrl($entry['loc'], $baseUrl);
+                if ($normalized === null || ! $this->isValidContentUrl($normalized, $baseHost)) {
+                    continue;
+                }
+                $candidates[$normalized] = [
+                    'url' => $normalized,
+                    'lastmod' => $entry['lastmod'],
+                    'priority' => $entry['priority'],
+                    'in_sitemap' => true,
+                ];
+                if (count($candidates) >= $maxUrls) {
+                    return $candidates;
+                }
+            }
+        }
+
+        if (preg_match_all('#https?://[^\s"\'<>()]+#i', $trimmed, $matches) !== false) {
+            foreach ($matches[0] as $rawUrl) {
+                $clean = rtrim($rawUrl, ".,;]");
+                $normalized = $this->sanitizeAndNormalizeUrl($clean, $baseUrl);
+                if ($normalized === null || ! $this->isValidContentUrl($normalized, $baseHost)) {
+                    continue;
+                }
+                if (! isset($candidates[$normalized])) {
+                    $candidates[$normalized] = [
+                        'url' => $normalized,
+                        'lastmod' => null,
+                        'priority' => null,
+                        'in_sitemap' => false,
+                    ];
+                }
+                if (count($candidates) >= $maxUrls) {
+                    break;
+                }
+            }
+        }
+
+        return $candidates;
     }
 
     protected function normalizeHost(string $url): string

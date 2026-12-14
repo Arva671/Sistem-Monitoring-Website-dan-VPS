@@ -335,6 +335,7 @@
                                                 'url' => $website['url'],
                                                 'list_url' => route('websites.seo-urls.index', $website['id']),
                                                 'discover_url' => route('websites.discover-urls', $website['id']),
+                                                'import_url' => route('websites.seo-urls.store', $website['id']),
                                             ]))"
                                         >
                                             <svg aria-hidden="true" class="icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -1202,6 +1203,20 @@
                                 </svg>
                                 <span x-text="urlPopupDiscovering ? 'Mengecek URL baru...' : 'Reload & Cek URL Baru'">Reload &amp; Cek URL Baru</span>
                             </button>
+
+                            <button
+                                type="button"
+                                class="button button-outline"
+                                @click="urlPopupShowImport = !urlPopupShowImport"
+                                title="Import daftar URL manual atau paste isi XML post-sitemap bila server terblokir Cloudflare/403"
+                            >
+                                <svg aria-hidden="true" class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+                                    <path d="M12 3v12"></path>
+                                    <path d="m8 11 4 4 4-4"></path>
+                                    <path d="M8 5H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-4"></path>
+                                </svg>
+                                <span>Import XML / URL</span>
+                            </button>
                         @endif
 
                         @if(!auth()->check() || auth()->user()->isAdmin())
@@ -1252,6 +1267,62 @@
                             </svg>
                             <span x-text="'Copy Belum Terindeks (' + Number(urlPopupSummary.not_indexed_yet || 0) + ')'">Copy Belum Terindeks</span>
                         </button>
+                    </div>
+
+                    <div
+                        x-show="urlPopupDiscoverError"
+                        x-cloak
+                        style="padding: 9px 12px; border-radius: 8px; background: #fff5f5; border: 1px solid #fecaca; color: #b91c1c; font-size: 12px; line-height: 1.5;"
+                        x-text="urlPopupDiscoverError"
+                    ></div>
+
+                    <div
+                        x-show="urlPopupShowImport"
+                        x-cloak
+                        style="padding: 12px; border-radius: 10px; background: #f8fafc; border: 1px solid var(--border); display: flex; flex-direction: column; gap: 8px;"
+                    >
+                        <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;">
+                            <div style="font-size: 12px; color: var(--ink); font-weight: 600;">
+                                Import Manual dari Sitemap XML atau Daftar URL (berguna saat Cloudflare / HTTP 403 memblokir auto-scan):
+                            </div>
+                            <template x-if="urlPopupWebsite?.url">
+                                <a
+                                    :href="urlPopupWebsite.url.replace(/\/+$/, '') + '/post-sitemap.xml'"
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    class="button button-outline"
+                                    style="font-size: 11px; padding: 4px 10px;"
+                                >
+                                    Buka /post-sitemap.xml ↗
+                                </a>
+                            </template>
+                        </div>
+                        <textarea
+                            x-model="urlPopupImportText"
+                            rows="4"
+                            placeholder="Paste isi XML post-sitemap.xml (Ctrl+A lalu Ctrl+C dari browser) atau daftar URL per baris..."
+                            class="mono"
+                            style="width: 100%; font-size: 11.5px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border); background: #fff; resize: vertical;"
+                        ></textarea>
+                        <div style="display: flex; align-items: center; justify-content: flex-end; gap: 8px;">
+                            <button
+                                type="button"
+                                class="button button-outline"
+                                style="font-size: 12px;"
+                                @click="urlPopupShowImport = false"
+                            >
+                                Tutup
+                            </button>
+                            <button
+                                type="button"
+                                class="button button-primary"
+                                style="font-size: 12px;"
+                                :disabled="urlPopupImporting || !urlPopupImportText.trim()"
+                                @click="importPopupUrls()"
+                            >
+                                <span x-text="urlPopupImporting ? 'Mengimpor...' : 'Import Sekarang'">Import Sekarang</span>
+                            </button>
+                        </div>
                     </div>
 
                     <div

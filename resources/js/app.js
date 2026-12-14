@@ -501,6 +501,10 @@ Alpine.data('websitePage', (config = {}) => ({
   urlPopupStartNumber: 1,
   urlPopupLoading: false,
   urlPopupDiscovering: false,
+  urlPopupDiscoverError: '',
+  urlPopupShowImport: false,
+  urlPopupImportText: '',
+  urlPopupImporting: false,
   checkingSeoUrlId: null,
   urlPopupBatchChecking: false,
   urlPopupBatchStopRequested: false,
@@ -723,6 +727,9 @@ Alpine.data('websitePage', (config = {}) => ({
   async openUrlPopup(website) {
     if (!website?.id) return;
     this.confirmResetBatchModal = false;
+    this.urlPopupDiscoverError = '';
+    this.urlPopupShowImport = false;
+    this.urlPopupImportText = '';
     this.urlPopupWebsite = website;
     this.syncBackgroundHoldFlag();
 
@@ -861,6 +868,15 @@ Alpine.data('websitePage', (config = {}) => ({
         this.urlPopupSitemaps = data.sitemap_urls;
       }
 
+      if (!ok) {
+        this.urlPopupDiscoverError = data.message || 'Gagal memindai URL website.';
+        if (data.blocked_by_waf || Number(data.total_urls ?? 0) <= 1) {
+          this.urlPopupShowImport = true;
+        }
+      } else {
+        this.urlPopupDiscoverError = '';
+      }
+
       window.dispatchEvent(
         new CustomEvent('notify', {
           detail: {
@@ -881,6 +897,57 @@ Alpine.data('websitePage', (config = {}) => ({
       );
     } finally {
       this.urlPopupDiscovering = false;
+    }
+  },
+
+  async importPopupUrls() {
+    if (!this.urlPopupWebsite?.import_url || this.urlPopupImporting || !this.urlPopupImportText.trim()) return;
+    this.urlPopupImporting = true;
+
+    const csrfToken = document
+      .querySelector('meta[name="csrf-token"]')
+      ?.getAttribute('content');
+
+    try {
+      const response = await fetch(this.urlPopupWebsite.import_url, {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+          ...(csrfToken ? { 'X-CSRF-TOKEN': csrfToken } : {}),
+        },
+        body: JSON.stringify({ urls_text: this.urlPopupImportText }),
+      });
+
+      const data = await response.json().catch(() => ({}));
+      const ok = response.ok && Boolean(data.ok);
+
+      if (ok) {
+        this.urlPopupImportText = '';
+        this.urlPopupShowImport = false;
+        this.urlPopupDiscoverError = '';
+        if (typeof data.total_urls === 'number') {
+          this.discoveredCounts[this.urlPopupWebsite.id] = data.total_urls;
+        }
+        await this.fetchUrlPopupList(true);
+      }
+
+      window.dispatchEvent(
+        new CustomEvent('notify', {
+          detail: {
+            message: data.message || (ok ? 'URL berhasil diimpor.' : 'Gagal mengimpor URL.'),
+            type: ok ? 'success' : 'error',
+          },
+        })
+      );
+    } catch {
+      window.dispatchEvent(
+        new CustomEvent('notify', {
+          detail: { message: 'Gagal menghubungi server untuk import URL.', type: 'error' },
+        })
+      );
+    } finally {
+      this.urlPopupImporting = false;
     }
   },
 

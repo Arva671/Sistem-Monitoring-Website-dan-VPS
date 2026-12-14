@@ -295,4 +295,50 @@ class SeoUrlDiscoveryTest extends TestCase
             (string) $checkRes->json('item.detail_hint')
         );
     }
+
+    public function test_waf_403_returns_failure_without_stamping_last_synced_at_and_manual_xml_import_works(): void
+    {
+        $website = Website::query()->create([
+            'name' => 'Cloudflare Protected Site',
+            'url' => 'https://cf-blocked.example.com/',
+            'check_category' => 'live_and_indexing',
+            'check_interval_minutes' => 60,
+            'is_active' => true,
+        ]);
+
+        Http::fake([
+            'https://cf-blocked.example.com/*' => Http::response('Forbidden', 403),
+        ]);
+
+        $discoverRes = $this->postJson(route('websites.discover-urls', $website));
+        $discoverRes->assertStatus(422)
+            ->assertJsonPath('ok', false)
+            ->assertJsonPath('blocked_by_waf', true);
+
+        $property = SeoProperty::query()->where('website_id', $website->id)->firstOrFail();
+        $this->assertNull($property->last_synced_at);
+
+        $xmlPayload = <<<'XML'
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+    <url><loc>https://cf-blocked.example.com/artikel-satu/</loc><lastmod>2026-12-14T00:00:00+00:00</lastmod></url>
+    <url><loc>https://cf-blocked.example.com/artikel-dua/</loc></url>
+    <url><loc>https://cf-blocked.example.com/wp-content/uploads/foto.jpg</loc></url>
+    <url><loc>https://other-domain.example.com/luar/</loc></url>
+</urlset>
+XML;
+
+        $importRes = $this->postJson(route('websites.seo-urls.store', $website), [
+            'urls_text' => $xmlPayload,
+        ]);
+
+        $importRes->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('imported', 2)
+            ->assertJsonPath('total_urls', 3);
+
+        $this->assertDatabaseHas('seo_urls', ['url' => 'https://cf-blocked.example.com/artikel-satu/']);
+        $this->assertDatabaseHas('seo_urls', ['url' => 'https://cf-blocked.example.com/artikel-dua/']);
+        $this->assertDatabaseMissing('seo_urls', ['url' => 'https://other-domain.example.com/luar']);
+    }
 }

@@ -27,6 +27,8 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class WebsiteController extends Controller
@@ -54,14 +56,17 @@ class WebsiteController extends Controller
         }
         $perPage = $perPageParam === 'all' ? 1000 : (int) $perPageParam;
 
+        $gscWindowStart = now()->subDays(30)->toDateString();
+
         $query = Website::query()
             ->with([
-                'seoProperty' => function ($q): void {
+                'seoProperty' => function ($q) use ($gscWindowStart): void {
                     $q->withCount([
                         'urls',
                         'urls as sitemap_removed_count' => fn ($uq) => $uq->where('is_removed_from_sitemap', true),
                     ])->with([
                         'cwvChecks' => fn ($cq) => $cq->where('strategy', 'mobile')->latest('checked_at'),
+                        'gscDailyMetrics' => fn ($mq) => $mq->where('metric_date', '>=', $gscWindowStart)->orderBy('metric_date'),
                     ]);
                 },
             ])
@@ -129,11 +134,81 @@ class WebsiteController extends Controller
             }
         }
 
+        $mainSeoUrlByProp = [];
+        $sampleUrlsByProp = [];
+        if ($perPageParam !== 'all' && $websiteModels->isNotEmpty()) {
+            $indexingPropIds = [];
+            $mainHashesByProp = [];
+            foreach ($websiteModels as $wm) {
+                if ($wm->check_category === 'live_and_indexing' && $wm->seoProperty) {
+                    $pid = (int) $wm->seoProperty->id;
+                    $indexingPropIds[] = $pid;
+                    $mainHashesByProp[$pid] = SeoUrl::makeUrlHash(SeoUrl::normalizeStoredUrl((string) $wm->url));
+                }
+            }
+
+            if ($indexingPropIds !== []) {
+                $placeholders = implode(',', array_fill(0, count($indexingPropIds), '?'));
+                $topTenIds = DB::table(DB::raw("(SELECT id, seo_property_id, ROW_NUMBER() OVER (PARTITION BY seo_property_id ORDER BY id ASC) AS rn FROM seo_urls WHERE seo_property_id IN ({$placeholders})) AS ranked"))
+                    ->addBinding($indexingPropIds, 'select')
+                    ->where('rn', '<=', 10)
+                    ->pluck('id')
+                    ->all();
+
+                $sampleModels = $topTenIds !== []
+                    ? SeoUrl::query()->whereIn('id', $topTenIds)->orderBy('id')->get()
+                    : collect();
+
+                foreach ($sampleModels as $su) {
+                    $sampleUrlsByProp[(int) $su->seo_property_id][] = $su;
+                }
+
+                $uniqueHashes = array_values(array_unique(array_values($mainHashesByProp)));
+                $mainCandidates = SeoUrl::query()
+                    ->whereIn('seo_property_id', $indexingPropIds)
+                    ->whereIn('url_hash', $uniqueHashes)
+                    ->with('latestCheck')
+                    ->get();
+
+                foreach ($mainCandidates as $mc) {
+                    $pid = (int) $mc->seo_property_id;
+                    if (($mainHashesByProp[$pid] ?? null) === $mc->url_hash) {
+                        $mainSeoUrlByProp[$pid] = $mc;
+                    }
+                }
+
+                // Fallback main URL to first sample URL (batch-load its latestCheck if missing)
+                $missingMainIds = [];
+                foreach ($indexingPropIds as $pid) {
+                    if (! isset($mainSeoUrlByProp[$pid]) && ! empty($sampleUrlsByProp[$pid][0])) {
+                        $firstSample = $sampleUrlsByProp[$pid][0];
+                        $mainSeoUrlByProp[$pid] = $firstSample;
+                        $missingMainIds[] = $firstSample->id;
+                    }
+                }
+                if ($missingMainIds !== []) {
+                    $loadedMissing = SeoUrl::query()->whereIn('id', $missingMainIds)->with('latestCheck')->get()->keyBy('id');
+                    foreach ($indexingPropIds as $pid) {
+                        if (isset($mainSeoUrlByProp[$pid]) && $loadedMissing->has($mainSeoUrlByProp[$pid]->id)) {
+                            $mainSeoUrlByProp[$pid] = $loadedMissing->get($mainSeoUrlByProp[$pid]->id);
+                        }
+                    }
+                }
+            }
+        }
+
         $debugPayloads = [];
         foreach ($websites as $website) {
             $wid = $website['id'];
             $model = $websiteModelsById->get($wid);
-            $seoDetail = ($perPageParam !== 'all' && $model) ? $this->buildSeoDetailPayload($model) : null;
+            $pid = $model?->seoProperty?->id ? (int) $model->seoProperty->id : null;
+            $seoDetail = ($perPageParam !== 'all' && $model)
+                ? $this->buildSeoDetailPayload(
+                    $model,
+                    $pid !== null ? ($mainSeoUrlByProp[$pid] ?? null) : null,
+                    $pid !== null ? collect($sampleUrlsByProp[$pid] ?? []) : null
+                )
+                : null;
 
             if (isset($latestLogsByWebsite[$wid])) {
                 $debugPayloads[$wid] = array_merge($latestLogsByWebsite[$wid], [
@@ -187,10 +262,14 @@ class WebsiteController extends Controller
             'per_page' => $perPageParam,
         ];
 
+        $metaAgg = Website::query()
+            ->selectRaw("COUNT(*) AS total_count, SUM(CASE WHEN check_category = 'live_and_indexing' THEN 1 ELSE 0 END) AS indexing_count")
+            ->first();
+
         $meta = [
-            'total' => Website::query()->count(),
+            'total' => (int) ($metaAgg?->total_count ?? 0),
             'filtered' => $paginator->total(),
-            'indexing_count' => Website::query()->where('check_category', 'live_and_indexing')->count(),
+            'indexing_count' => (int) ($metaAgg?->indexing_count ?? 0),
         ];
 
         $serpConfig = [
@@ -501,57 +580,91 @@ class WebsiteController extends Controller
         );
     }
 
-    public function storeSeoUrls(Request $request, Website $website): RedirectResponse
+    public function storeSeoUrls(Request $request, Website $website): JsonResponse|RedirectResponse
     {
         $request->validate([
-            'urls_text' => ['nullable', 'string', 'max:65535'],
-            'urls_csv' => ['nullable', 'file', 'max:1024'],
+            'urls_text' => ['nullable', 'string', 'max:2000000'],
+            'urls_csv' => ['nullable', 'file', 'max:2048'],
         ]);
 
         $property = $this->ensureSeoPropertyForWebsite($website);
-        $rawLines = [];
+        $rawChunks = [];
 
         if ($request->hasFile('urls_csv') && $request->file('urls_csv')?->isValid()) {
             $csvContent = file_get_contents($request->file('urls_csv')->getRealPath());
             if (is_string($csvContent)) {
-                foreach (preg_split('/\r\n|\r|\n/', $csvContent) ?: [] as $line) {
-                    $cells = str_getcsv($line);
-                    if (! empty($cells[0])) {
-                        $rawLines[] = trim((string) $cells[0]);
-                    }
-                }
+                $rawChunks[] = $csvContent;
             }
         }
 
         if (filled($request->input('urls_text'))) {
-            foreach (preg_split('/\r\n|\r|\n/', (string) $request->input('urls_text')) ?: [] as $line) {
-                $rawLines[] = trim($line);
-            }
+            $rawChunks[] = (string) $request->input('urls_text');
         }
 
+        $candidates = $this->seoUrlDiscoveryService->extractCandidatesFromRawInput(
+            implode("\n", $rawChunks),
+            $website->url
+        );
+
+        $existingByHash = SeoUrl::query()
+            ->where('seo_property_id', $property->id)
+            ->get()
+            ->keyBy('url_hash');
+
+        $now = now();
+        $toInsert = [];
         $imported = 0;
-        foreach ($rawLines as $candidate) {
-            if ($candidate === '' || ! preg_match('#^https?://#i', $candidate)) {
+
+        foreach ($candidates as $item) {
+            $normalized = SeoUrl::normalizeStoredUrl($item['url']);
+            $hash = SeoUrl::makeUrlHash($normalized);
+            if ($existingByHash->has($hash) || isset($toInsert[$hash])) {
                 continue;
             }
-            $normalized = SeoUrl::normalizeStoredUrl($candidate);
-            $hash = SeoUrl::makeUrlHash($normalized);
-            $created = SeoUrl::query()->firstOrCreate(
-                ['seo_property_id' => $property->id, 'url_hash' => $hash],
-                [
-                    'url' => $normalized,
-                    'source' => 'manual',
-                    'index_status' => 'pending',
-                    'is_indexable' => true,
-                    'in_sitemap' => false,
-                ]
-            );
-            if ($created->wasRecentlyCreated) {
-                $imported++;
+
+            $toInsert[$hash] = [
+                'seo_property_id' => $property->id,
+                'url' => $normalized,
+                'url_hash' => $hash,
+                'source' => ! empty($item['in_sitemap']) ? 'sitemap' : 'manual',
+                'index_status' => 'pending',
+                'is_indexable' => true,
+                'in_sitemap' => (bool) ($item['in_sitemap'] ?? false),
+                'is_removed_from_sitemap' => false,
+                'sitemap_lastmod' => $item['lastmod'] ?? null,
+                'sitemap_priority' => $item['priority'] ?? null,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ];
+            $imported++;
+        }
+
+        if ($toInsert !== []) {
+            foreach (array_chunk(array_values($toInsert), 200) as $chunk) {
+                SeoUrl::query()->insert($chunk);
             }
         }
 
-        return back()->with('success', sprintf('%d URL tambahan berhasil disimpan untuk "%s".', $imported, $website->name));
+        if ($imported > 0) {
+            $property->update(['last_synced_at' => $now]);
+        }
+
+        $totalUrls = $property->urls()->count();
+        $message = $candidates === []
+            ? 'Tidak ditemukan URL valid yang cocok dengan domain ini. Pastikan yang di-paste adalah isi XML sitemap atau daftar URL website ini.'
+            : sprintf('%d URL baru berhasil diimpor (%d URL valid terbaca, total %d URL tersimpan).', $imported, count($candidates), $totalUrls);
+
+        if ($request->expectsJson()) {
+            return response()->json([
+                'ok' => $candidates !== [],
+                'imported' => $imported,
+                'parsed' => count($candidates),
+                'total_urls' => $totalUrls,
+                'message' => $message,
+            ], $candidates !== [] ? 200 : 422);
+        }
+
+        return back()->with($candidates !== [] ? 'success' : 'error', $message);
     }
 
     public function checkSeoUrl(Request $request, Website $website, SeoUrl $seoUrl): JsonResponse|RedirectResponse
@@ -825,16 +938,20 @@ class WebsiteController extends Controller
      *
      * @return array<string, mixed>|null
      */
-    protected function buildSeoDetailPayload(Website $website): ?array
+    protected function buildSeoDetailPayload(Website $website, ?SeoUrl $preloadedMainUrl = null, ?Collection $preloadedSampleUrls = null): ?array
     {
         if ($website->check_category !== 'live_and_indexing') {
             return null;
         }
 
         $property = $website->seoProperty;
-        $urls = $property?->urls ?? collect();
-        $normalizedMain = SeoUrl::normalizeStoredUrl($website->url);
-        $mainUrl = $urls->firstWhere('url', $normalizedMain) ?? $urls->first();
+        $urls = $preloadedSampleUrls ?? ($property?->urls ?? collect());
+        if ($preloadedMainUrl !== null) {
+            $mainUrl = $preloadedMainUrl;
+        } else {
+            $normalizedMain = SeoUrl::normalizeStoredUrl($website->url);
+            $mainUrl = $urls->firstWhere('url', $normalizedMain) ?? $urls->first();
+        }
         $latest = $mainUrl?->latestCheck;
         $rawMeta = is_array($latest?->raw_meta) ? $latest->raw_meta : [];
         $auditMeta = is_array($rawMeta['audit'] ?? null) ? $rawMeta['audit'] : [];
@@ -947,7 +1064,7 @@ class WebsiteController extends Controller
                 'removed' => (bool) $u->is_removed_from_sitemap,
                 'check_url' => route('websites.seo-urls.check', [$website->id, $u->id]),
             ])->values()->all(),
-            'total_urls_count' => $urls->count(),
+            'total_urls_count' => $property?->urls_count !== null ? (int) $property->urls_count : $urls->count(),
             'test_gsc_url' => route('websites.test-gsc', $website->id),
             'sync_sitemap_url' => route('websites.sync-sitemap', $website->id),
             'export_seo_url' => route('websites.seo-export', ['website_id' => $website->id]),
