@@ -461,14 +461,14 @@ class GoogleSearchConsoleService
             return [];
         }
 
-        $scheme = strtolower((string) ($parts['scheme'] ?? 'https'));
         $host = strtolower((string) $parts['host']);
         $apexHost = preg_replace('/^www\./', '', $host) ?? $host;
 
         $candidates = [
-            $scheme.'://'.$host.'/',
-            $scheme.'://'.$apexHost.'/',
-            $scheme.'://www.'.$apexHost.'/',
+            'https://'.$apexHost.'/',
+            'https://www.'.$apexHost.'/',
+            'http://'.$apexHost.'/',
+            'http://www.'.$apexHost.'/',
         ];
 
         return array_values(array_unique($candidates));
