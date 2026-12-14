@@ -581,7 +581,14 @@ class SeoIndexingService
         }
 
         $blockingReasons = array_values(array_unique($blockingReasons));
-        $isTechnicallyIndexable = (bool) ($audit['is_indexable'] ?? false) && ! $gscTechnicalBlock && $canonicalMatches;
+        $wafOnlyBlock = in_array($audit['http_status'] ?? null, [401, 403], true)
+            && $methodUsed === 'gsc_api'
+            && $gscResult !== null
+            && ($gscResult['ok'] ?? false) === true
+            && ! ($audit['has_noindex'] ?? false)
+            && ($audit['robots_allowed'] ?? true)
+            && ! $gscTechnicalBlock;
+        $isTechnicallyIndexable = ($wafOnlyBlock || (bool) ($audit['is_indexable'] ?? false)) && ! $gscTechnicalBlock && $canonicalMatches;
 
         // Branch 1: Technical blockers prevent indexing
         if (! $isTechnicallyIndexable) {
@@ -766,7 +773,12 @@ class SeoIndexingService
      */
     protected function resolveMethodForProperty(SeoProperty $property, array $audit): string
     {
-        if (! ($audit['is_indexable'] ?? false)) {
+        $httpStatus = $audit['http_status'] ?? null;
+        $isWafChallenge = in_array($httpStatus, [401, 403], true)
+            && ! ($audit['has_noindex'] ?? false)
+            && ($audit['robots_allowed'] ?? true);
+
+        if (! ($audit['is_indexable'] ?? false) && ! $isWafChallenge) {
             return 'technical_only';
         }
 
