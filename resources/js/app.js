@@ -1164,6 +1164,82 @@ Alpine.data('websitePage', (config = {}) => ({
     await this.startBatchCheckSeoUrls(false);
   },
 
+  resolveDomainPic(url) {
+    let host = '';
+    try {
+      host = new URL(url).hostname.toLowerCase().replace(/^www\./, '');
+    } catch {
+      return '';
+    }
+
+    const exceptions = new Set([
+      'rekomendasi.or.id',
+      'homecleaningsurabaya.com',
+      'homecleaningsidoarjo.com',
+      'cucikarpetsurabaya.com',
+      'koperasi.or.id',
+      'ktadigital.id',
+      'vinsclean.com',
+      'akfardwifarma.ac.id',
+      'iainjambi.ac.id',
+    ]);
+    if (exceptions.has(host)) return '';
+
+    const picMap = {
+      // Arva (15)
+      'laundrykarpetmasjid.com': 'Arva',
+      'franchiselaundrymojokerto.com': 'Arva',
+      'rumahywka.or.id': 'Arva',
+      'munasprok.or.id': 'Arva',
+      'kopertis4.or.id': 'Arva',
+      'ilmawa.ac.id': 'Arva',
+      'menarasiswa.ac.id': 'Arva',
+      'nwu.ac.id': 'Arva',
+      'ojs-untikaluwuk.ac.id': 'Arva',
+      'poltekbajategal.ac.id': 'Arva',
+      'staialhikmahtuban.ac.id': 'Arva',
+      'staisw.ac.id': 'Arva',
+      'stiebankbpdjateng.ac.id': 'Arva',
+      'stikba.ac.id': 'Arva',
+      'laundrykarpetsurabaya.com': 'Arva',
+      // Yuda (16)
+      'indoplasma.or.id': 'Yuda',
+      'cargo.or.id': 'Yuda',
+      'aidsindonesia.or.id': 'Yuda',
+      'agpaii.or.id': 'Yuda',
+      'smknhmoenadiungaran.sch.id': 'Yuda',
+      'smkn9jakarta.sch.id': 'Yuda',
+      'smkn3madiun.sch.id': 'Yuda',
+      'laundrysofasidoarjo.com': 'Yuda',
+      'laundrystrollersidoarjo.com': 'Yuda',
+      'partnerbisnislaundry.com': 'Yuda',
+      'raffclean.com': 'Yuda',
+      'spesialiscucikarpetsidoarjo.com': 'Yuda',
+      'vinscleanindonesia.com': 'Yuda',
+      'kemitraanlaundry.com': 'Yuda',
+      'jasacucistrollersurabaya.com': 'Yuda',
+      'franchiselaundrykoin.com': 'Yuda',
+      // Isat (15)
+      'akbiduk.ac.id': 'Isat',
+      'akperhusada.ac.id': 'Isat',
+      'akpersumberwaras.ac.id': 'Isat',
+      'alaqidah.ac.id': 'Isat',
+      'fkipunmabanten.ac.id': 'Isat',
+      'iai-agussalimmetro.ac.id': 'Isat',
+      'ikabina.ac.id': 'Isat',
+      'saudi.or.id': 'Isat',
+      'pusmendik.or.id': 'Isat',
+      'nocindonesia.or.id': 'Isat',
+      'smanegeri1sindang.sch.id': 'Isat',
+      'sman2-tsm.sch.id': 'Isat',
+      'smkn2dps.sch.id': 'Isat',
+      'ujian.or.id': 'Isat',
+      'lp2msasbabel.ac.id': 'Isat',
+    };
+
+    return picMap[host] || '';
+  },
+
   normalizeSheetGscStatus(item) {
     const raw = String(item?.coverage_state || item?.detail_hint || '').trim();
     const lower = raw.toLowerCase();
@@ -1306,7 +1382,8 @@ Alpine.data('websitePage', (config = {}) => ({
     const text = rows
       .map((item) => {
         const status = this.normalizeSheetGscStatus(item);
-        return status ? `${item.url}\t${status}` : item.url;
+        const pic = this.resolveDomainPic(item.url);
+        return `${item.url}\t${status}\t${pic}\tBelum Request`;
       })
       .join('\n');
     const copied = await this.copyTextToClipboard(text);
@@ -1315,7 +1392,7 @@ Alpine.data('websitePage', (config = {}) => ({
       new CustomEvent('notify', {
         detail: {
           message: copied
-            ? `${rows.length} URL + Status GSC berhasil disalin (tinggal Ctrl+V di kolom URL Belum Terindex di Sheets).`
+            ? `${rows.length} URL + Status GSC + PIC + Belum Request berhasil disalin (paste di kolom URL Belum Terindex di Sheets).`
             : 'Gagal menyalin ke clipboard browser.',
           type: copied ? 'success' : 'error',
         },
