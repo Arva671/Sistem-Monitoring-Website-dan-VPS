@@ -85,6 +85,7 @@ Route::delete('/gsc-settings', [SeoSettingController::class, 'destroy'])->name('
 // Monitoring Artikel Terbaru (internal.ardata.co.id)
 Route::get('/articles', [ArticleMonitorController::class, 'index'])->name('articles.index');
 Route::post('/articles/sync', [ArticleMonitorController::class, 'syncToSeo'])->name('articles.sync');
+Route::post('/articles/check-index', [ArticleMonitorController::class, 'checkIndex'])->name('articles.check-index');
 Route::post('/articles/recap', [ArticleMonitorController::class, 'sendWhatsappRecap'])->name('articles.recap');
 
 // Cron Production (Terproteksi CRON_SECRET)

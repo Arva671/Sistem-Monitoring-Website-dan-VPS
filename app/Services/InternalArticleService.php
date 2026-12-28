@@ -190,12 +190,14 @@ class InternalArticleService
 
         foreach ($articles as &$article) {
             $article['index_status'] = null;
+            $article['index_reason'] = null;
             if (! empty($article['result_url'])) {
                 $normalized = SeoUrl::normalizeStoredUrl((string) $article['result_url']);
                 $hash = SeoUrl::makeUrlHash($normalized);
                 $seoUrl = $seoByHash->get($hash);
                 if ($seoUrl) {
                     $article['index_status'] = $seoUrl->index_status;
+                    $article['index_reason'] = $seoUrl->blocking_reason ?: $seoUrl->coverage_state;
                 }
             }
         }

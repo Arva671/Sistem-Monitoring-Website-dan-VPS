@@ -2,9 +2,14 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\SeoProperty;
+use App\Models\SeoUrl;
+use App\Models\Website;
 use App\Services\FonnteService;
 use App\Services\InternalArticleService;
+use App\Services\SeoIndexingService;
 use Illuminate\Contracts\View\View;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 
@@ -12,7 +17,8 @@ class ArticleMonitorController extends Controller
 {
     public function __construct(
         protected InternalArticleService $articleService,
-        protected FonnteService $fonnteService
+        protected FonnteService $fonnteService,
+        protected SeoIndexingService $seoIndexingService
     ) {}
 
     public function index(Request $request): View
@@ -91,5 +97,69 @@ class ArticleMonitorController extends Controller
         }
 
         return back()->with('success', $result['message']);
+    }
+
+    public function checkIndex(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'url' => ['required', 'url', 'max:2048'],
+        ]);
+
+        $normalizedUrl = SeoUrl::normalizeStoredUrl($validated['url']);
+        $urlHash = SeoUrl::makeUrlHash($normalizedUrl);
+        $seoUrl = SeoUrl::query()->where('url_hash', $urlHash)->first();
+
+        if (! $seoUrl) {
+            $host = strtolower(preg_replace('/^www\./i', '', (string) parse_url($normalizedUrl, PHP_URL_HOST)));
+            $website = Website::query()->get()->first(static function (Website $w) use ($host): bool {
+                $wHost = strtolower(preg_replace('/^www\./i', '', (string) parse_url((string) $w->url, PHP_URL_HOST)));
+
+                return $wHost !== '' && $wHost === $host;
+            });
+
+            if ($website) {
+                $property = SeoProperty::query()->firstOrCreate(
+                    ['website_id' => $website->id],
+                    [
+                        'gsc_site_url' => $website->url,
+                        'preferred_method' => 'auto',
+                        'is_active' => true,
+                    ]
+                );
+
+                $seoUrl = SeoUrl::query()->firstOrCreate(
+                    ['seo_property_id' => $property->id, 'url_hash' => $urlHash],
+                    [
+                        'url' => $normalizedUrl,
+                        'source' => 'internal_article',
+                        'index_status' => 'pending',
+                        'is_indexable' => true,
+                    ]
+                );
+            }
+        }
+
+        if ($seoUrl) {
+            $check = $this->seoIndexingService->checkUrl($seoUrl);
+            $fresh = $seoUrl->fresh();
+            $status = (string) ($fresh?->index_status ?? $check->index_status ?? 'pending');
+            $reason = $fresh?->blocking_reason ?: ($fresh?->coverage_state ?: $check->coverage_state);
+        } else {
+            $audit = $this->seoIndexingService->inspectTechnicalAudit($normalizedUrl);
+            $blockingReasons = is_array($audit['blocking_reasons'] ?? null) ? $audit['blocking_reasons'] : [];
+            if ($blockingReasons !== []) {
+                $status = 'blocked_technical';
+                $reason = implode('; ', $blockingReasons);
+            } else {
+                $status = 'indexable';
+                $reason = sprintf('HTTP %s • Teknis SEO OK (website belum terdaftar di Manajemen Website untuk cek GSC)', $audit['http_status'] ?? 200);
+            }
+        }
+
+        return response()->json([
+            'ok' => true,
+            'status' => $status,
+            'reason' => $reason ?: 'Pengecekan selesai.',
+        ]);
     }
 }
