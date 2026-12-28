@@ -127,10 +127,18 @@
 
         <section class="panel" style="margin-bottom: 16px;">
             <div class="panel-body" style="display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 14px 18px;">
-                <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
                     <span class="badge tone-neutral">Total: <strong class="mono">{{ $summary['total'] }}</strong></span>
                     <span class="badge tone-ok"><span class="status-dot"></span>Selesai / Terbit: <strong class="mono">{{ $summary['selesai'] }}</strong></span>
                     <span class="badge tone-warn"><span class="status-dot"></span>Pending: <strong class="mono">{{ $summary['pending'] }}</strong></span>
+                    <a
+                        href="{{ route('articles.index', ['due_index' => 1]) }}"
+                        class="button {{ !empty($filters['due_index']) ? 'button-primary' : 'button-outline' }}"
+                        style="padding: 4px 11px; font-size: 12px; height: auto;"
+                        title="Tampilkan semua artikel terbit yang sudah lewat ≥ 2 hari (14 hari terakhir) dan belum terindeks"
+                    >
+                        <span>Perlu Cek Index (≥ 2 Hari)</span>
+                    </a>
                 </div>
 
                 <form method="GET" action="{{ route('articles.index') }}" style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
@@ -163,7 +171,7 @@
                     />
 
                     <button type="submit" class="button button-outline">Filter</button>
-                    @if($filters['date'] !== $today || $filters['status'] !== '' || $filters['search'] !== '')
+                    @if($filters['date'] !== $today || $filters['status'] !== '' || $filters['search'] !== '' || !empty($filters['due_index']))
                         <a href="{{ route('articles.index') }}" class="button button-ghost">Hari Ini</a>
                     @endif
                 </form>
@@ -186,7 +194,10 @@
                         @forelse($articles as $idx => $item)
                             <tr>
                                 <td class="mono" style="white-space: nowrap; font-size: 12px;">
-                                    {{ $item['article_date'] ?: '-' }}
+                                    <div>{{ $item['article_date'] ?: '-' }}</div>
+                                    @if(!empty($item['is_due_index']))
+                                        <span class="badge tone-warn" style="margin-top: 4px; font-size: 10.5px;">≥ 2 Hari • Perlu Cek</span>
+                                    @endif
                                 </td>
                                 <td>
                                     <strong style="display: block; color: var(--ink); font-size: 13px;">{{ $item['topic'] }}</strong>

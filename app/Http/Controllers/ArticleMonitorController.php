@@ -24,21 +24,46 @@ class ArticleMonitorController extends Controller
     public function index(Request $request): View
     {
         $today = now()->timezone('Asia/Jakarta')->toDateString();
+        $twoDaysAgo = now()->timezone('Asia/Jakarta')->subDays(2)->toDateString();
+        $dueIndex = $request->boolean('due_index');
         $date = trim($request->string('date')->toString());
         $status = trim($request->string('status')->toString());
         $search = mb_strtolower(trim($request->string('search')->toString()));
 
-        if ($date === '' && ! $request->has('date')) {
-            $date = $today;
+        if ($dueIndex) {
+            $date = '';
+            $status = 'SELESAI';
+            $result = $this->articleService->fetchArticles(null, 'SELESAI', 14);
+        } else {
+            if ($date === '' && ! $request->has('date')) {
+                $date = $today;
+            }
+
+            $result = $this->articleService->fetchArticles(
+                $date !== '' ? $date : null,
+                $status !== '' ? $status : null,
+                7
+            );
         }
 
-        $result = $this->articleService->fetchArticles(
-            $date !== '' ? $date : null,
-            $status !== '' ? $status : null,
-            7
-        );
+        $articles = array_map(static function (array $item) use ($twoDaysAgo): array {
+            $articleDate = trim((string) ($item['article_date'] ?? ''));
+            $isPublished = ($item['result_status'] ?? '') === 'SELESAI' && ! empty($item['result_url']);
+            $isOlderThanTwoDays = $articleDate !== '' && $articleDate <= $twoDaysAgo;
+            $isNotIndexed = ($item['index_status'] ?? null) !== 'indexed';
 
-        $articles = $result['articles'];
+            $item['is_due_index'] = $isPublished && $isOlderThanTwoDays && $isNotIndexed;
+
+            return $item;
+        }, $result['articles']);
+
+        if ($dueIndex) {
+            $articles = array_values(array_filter(
+                $articles,
+                static fn (array $item): bool => (bool) ($item['is_due_index'] ?? false)
+            ));
+        }
+
         if ($search !== '') {
             $articles = array_values(array_filter($articles, static function (array $item) use ($search): bool {
                 $haystack = mb_strtolower(
@@ -53,12 +78,14 @@ class ArticleMonitorController extends Controller
             'total' => count($articles),
             'selesai' => count(array_filter($articles, static fn (array $a): bool => ($a['result_status'] ?? '') === 'SELESAI')),
             'pending' => count(array_filter($articles, static fn (array $a): bool => ($a['result_status'] ?? '') !== 'SELESAI')),
+            'due_index' => count(array_filter($articles, static fn (array $a): bool => (bool) ($a['is_due_index'] ?? false))),
         ];
 
         $filters = [
             'date' => $date,
             'status' => $status,
             'search' => $request->string('search')->toString(),
+            'due_index' => $dueIndex,
         ];
 
         return view('articles.index', [
@@ -67,6 +94,7 @@ class ArticleMonitorController extends Controller
             'filters' => $filters,
             'fetchError' => $result['error'],
             'today' => $today,
+            'twoDaysAgo' => $twoDaysAgo,
         ]);
     }
 
