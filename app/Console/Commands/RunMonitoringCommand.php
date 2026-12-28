@@ -15,7 +15,8 @@ class RunMonitoringCommand extends Command
         {--type=all : Jenis target yang diperiksa (all|websites|vps)}
         {--force : Abaikan interval pengecekan dan periksa semua target aktif}
         {--website= : ID website spesifik yang ingin diperiksa}
-        {--vps= : ID server VPS spesifik yang ingin diperiksa}';
+        {--vps= : ID server VPS spesifik yang ingin diperiksa}
+        {--max-seconds=0 : Batas waktu eksekusi website check dalam detik (0 = tanpa batas)}';
 
     protected $description = 'Jalankan pengecekan berkala website, fungsi login, dan resource server VPS beserta alert WhatsApp Fonnte.';
 
@@ -82,15 +83,18 @@ class RunMonitoringCommand extends Command
             return self::INVALID;
         }
 
+        $maxSeconds = max(0, (int) $this->option('max-seconds'));
+
         if ($type === 'all' || $type === 'websites') {
-            $webStats = $this->websiteMonitorService->checkDue($force);
+            $webStats = $this->websiteMonitorService->checkDue($force, $maxSeconds > 0 ? $maxSeconds : null);
             $this->info(sprintf(
-                'Website: %d dicek (%d normal, %d bermasalah, %d pulih), %d dilewati (belum jatuh tempo).',
+                'Website: %d dicek (%d normal, %d bermasalah, %d pulih), %d dilewati (belum jatuh tempo)%s.',
                 $webStats['checked'],
                 $webStats['healthy'],
                 $webStats['incidents'],
                 $webStats['resolved'],
-                $webStats['skipped']
+                $webStats['skipped'],
+                ! empty($webStats['budget_reached']) ? ', berhenti aman sebelum batas waktu' : ''
             ));
         }
 

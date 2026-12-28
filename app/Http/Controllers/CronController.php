@@ -14,7 +14,7 @@ class CronController extends Controller
             return $denied;
         }
 
-        Artisan::call('monitor:run');
+        Artisan::call('monitor:run', ['--max-seconds' => 200]);
 
         return response()->json([
             'ok' => true,

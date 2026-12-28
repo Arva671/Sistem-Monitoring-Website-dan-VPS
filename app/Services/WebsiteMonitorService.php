@@ -54,22 +54,35 @@ class WebsiteMonitorService
     /**
      * Run scheduled checks only on active websites whose check interval is due.
      *
-     * @return array{checked: int, skipped: int, healthy: int, incidents: int, resolved: int}
+     * @return array{checked: int, skipped: int, healthy: int, incidents: int, resolved: int, budget_reached: bool}
      */
-    public function checkDue(bool $force = false): array
+    public function checkDue(bool $force = false, ?int $maxSeconds = null): array
     {
-        $websites = Website::query()->active()->orderBy('id')->get();
+        $websites = Website::query()
+            ->active()
+            ->orderByRaw('CASE WHEN last_checked_at IS NULL THEN 0 ELSE 1 END ASC')
+            ->orderBy('last_checked_at')
+            ->orderBy('id')
+            ->get();
+
         $summary = [
             'checked' => 0,
             'skipped' => 0,
             'healthy' => 0,
             'incidents' => 0,
             'resolved' => 0,
+            'budget_reached' => false,
         ];
 
         $now = now();
+        $deadline = $maxSeconds !== null && $maxSeconds > 0 ? microtime(true) + $maxSeconds : null;
 
         foreach ($websites as $website) {
+            if ($deadline !== null && microtime(true) >= $deadline) {
+                $summary['budget_reached'] = true;
+                break;
+            }
+
             if (! $force && ! $website->isDueForCheck($now)) {
                 $summary['skipped']++;
 
