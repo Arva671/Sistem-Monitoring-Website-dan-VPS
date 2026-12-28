@@ -522,31 +522,25 @@ class FonnteService
 
         $finished = array_values(array_filter(
             $articles,
-            static fn (array $a): bool => ($a['result_status'] ?? '') === 'SELESAI'
+            static fn (array $a): bool => ($a['result_status'] ?? '') === 'SELESAI' && ! empty($a['result_url'])
         ));
-        $pending = count($articles) - count($finished);
 
         $lines = [
             '[REKAP ARTIKEL TERBARU — PT ARDATA MEDIA]',
             sprintf('Tanggal: %s (Jam 21:00 WIB)', $dateLabel),
-            sprintf('Total Terbit: %d artikel | Belum Selesai: %d', count($finished), max(0, $pending)),
+            sprintf('Total Artikel Terbit: %d artikel', count($finished)),
             '',
         ];
 
-        if ($finished === []) {
-            $lines[] = 'Belum ada artikel berstatus SELESAI pada tanggal ini.';
-        } else {
-            $limit = 35;
-            foreach (array_slice($finished, 0, $limit) as $idx => $item) {
-                $url = $item['result_url'] ?: ('https://'.$item['post_at']);
-                $lines[] = sprintf('%d. *%s* (%s)', $idx + 1, $item['post_at'], $item['pic_name']);
-                $lines[] = '   '.$item['topic'];
-                $lines[] = '   '.$url;
-            }
-            if (count($finished) > $limit) {
-                $lines[] = '';
-                $lines[] = sprintf('...dan %d artikel lainnya. Cek lengkapnya di Ardata Monitor → Artikel Terbaru.', count($finished) - $limit);
-            }
+        $limit = 35;
+        foreach (array_slice($finished, 0, $limit) as $idx => $item) {
+            $lines[] = sprintf('%d. *%s* (%s)', $idx + 1, $item['post_at'], $item['pic_name']);
+            $lines[] = '   '.$item['topic'];
+            $lines[] = '   '.$item['result_url'];
+        }
+        if (count($finished) > $limit) {
+            $lines[] = '';
+            $lines[] = sprintf('...dan %d artikel lainnya. Cek lengkapnya di Ardata Monitor → Artikel Terbaru.', count($finished) - $limit);
         }
 
         $lines[] = '';
@@ -592,8 +586,18 @@ class FonnteService
         $synced = $articleService->syncFinishedUrlsToSeoProperties($articles);
         $finishedCount = count(array_filter(
             $articles,
-            static fn (array $a): bool => ($a['result_status'] ?? '') === 'SELESAI'
+            static fn (array $a): bool => ($a['result_status'] ?? '') === 'SELESAI' && ! empty($a['result_url'])
         ));
+
+        if ($finishedCount === 0) {
+            return [
+                'ok' => true,
+                'sent' => false,
+                'count' => 0,
+                'synced_urls' => $synced,
+                'message' => sprintf('Belum ada artikel yang sudah dipublish pada %s. Rekap WA tidak dikirim.', $targetDate),
+            ];
+        }
 
         $message = $this->buildDailyArticlesMessage($articles, $targetDate);
         $dispatch = $this->dispatchToFonnte(

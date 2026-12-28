@@ -65,7 +65,7 @@ class InternalArticleRecapTest extends TestCase
         $added = $service->syncFinishedUrlsToSeoProperties($result['articles']);
         $this->assertSame(1, $added);
         $this->assertDatabaseHas('seo_urls', [
-            'url' => 'https://ardata.co.id/laravel-vs-nextjs',
+            'url' => 'https://ardata.co.id/laravel-vs-nextjs/',
         ]);
     }
 
