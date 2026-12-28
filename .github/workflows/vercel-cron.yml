@@ -6,6 +6,8 @@ on:
     - cron: '*/15 * * * *'
     # Kirim Rekap WhatsApp Fonnte otomatis setiap 3 jam
     - cron: '0 */3 * * *'
+    # Kirim Rekap Artikel Terbaru (internal.ardata.co.id) setiap hari pukul 21:00 WIB (14:00 UTC)
+    - cron: '0 14 * * *'
     # Hapus log lama >30 hari setiap hari pukul 02:00 WIB (19:00 UTC)
     - cron: '0 19 * * *'
   workflow_dispatch:
@@ -25,6 +27,12 @@ jobs:
         run: |
           curl -fsS -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" \
             "https://monitoring-web-vps.vercel.app/cron/recap"
+
+      - name: Trigger Daily 21:00 WIB Article Recap
+        if: github.event.schedule == '0 14 * * *'
+        run: |
+          curl -fsS -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" \
+            "https://monitoring-web-vps.vercel.app/cron/articles"
 
       - name: Trigger Daily Log Prune
         if: github.event.schedule == '0 19 * * *'

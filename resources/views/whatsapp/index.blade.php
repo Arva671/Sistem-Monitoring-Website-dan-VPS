@@ -118,12 +118,11 @@
                             type="text"
                             name="target_recipient"
                             class="mono"
-                            pattern="\S+"
                             placeholder="Contoh: 6281234567890 atau 1203630482910482@g.us"
                             x-model="recipientInput"
                         />
                         <small>
-                            Grup IT PT Ardata Media — mendukung nomor pribadi maupun ID grup WhatsApp
+                            Bisa diisi <strong>ID Grup WhatsApp</strong> (akhiran <code>@g.us</code>, cek di dashboard Fonnte → <em>Fetch Group</em>) atau beberapa nomor/grup dipisah koma. Rekap artikel terbaru dikirim otomatis tiap <strong>21:00 WIB</strong>.
                         </small>
                     </label>
 

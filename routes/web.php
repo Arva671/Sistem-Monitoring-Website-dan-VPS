@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\ArticleMonitorController;
 use App\Http\Controllers\CronController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\ErrorLogController;
@@ -81,10 +82,16 @@ Route::get('/gsc-settings', [SeoSettingController::class, 'index'])->name('gsc-s
 Route::put('/gsc-settings', [SeoSettingController::class, 'update'])->name('gsc-settings.update');
 Route::delete('/gsc-settings', [SeoSettingController::class, 'destroy'])->name('gsc-settings.destroy');
 
+// Monitoring Artikel Terbaru (internal.ardata.co.id)
+Route::get('/articles', [ArticleMonitorController::class, 'index'])->name('articles.index');
+Route::post('/articles/sync', [ArticleMonitorController::class, 'syncToSeo'])->name('articles.sync');
+Route::post('/articles/recap', [ArticleMonitorController::class, 'sendWhatsappRecap'])->name('articles.recap');
+
 // Cron Production (Terproteksi CRON_SECRET)
 Route::get('/cron/monitor', [CronController::class, 'monitor'])->name('cron.monitor');
 Route::get('/cron/seo', [CronController::class, 'seo'])->name('cron.seo');
 Route::get('/cron/recap', [CronController::class, 'recap'])->name('cron.recap');
+Route::get('/cron/articles', [CronController::class, 'articles'])->name('cron.articles');
 Route::get('/cron/prune', [CronController::class, 'prune'])->name('cron.prune');
 
 // Built-in Dummy VPS Agent endpoints (bisa diakses langsung dari Vercel & Lokal tanpa terminal php -S)

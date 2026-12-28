@@ -1,0 +1,206 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\SeoProperty;
+use App\Models\SeoUrl;
+use App\Models\Website;
+use App\Support\MonitorHttp;
+use Carbon\Carbon;
+use Illuminate\Support\Collection;
+use Throwable;
+
+class InternalArticleService
+{
+    public const API_URL = 'https://internal.ardata.co.id/api/publish-articles';
+
+    /**
+     * Fetch published/scheduled articles from Ardata Internal System.
+     *
+     * @return array{ok: bool, articles: array<int, array<string, mixed>>, error: ?string}
+     */
+    public function fetchArticles(?string $date = null, ?string $status = null, int $days = 7): array
+    {
+        try {
+            $response = MonitorHttp::json(15, 8)->get(self::API_URL);
+
+            if (! $response->successful()) {
+                return [
+                    'ok' => false,
+                    'articles' => [],
+                    'error' => 'Gagal mengambil data dari internal.ardata.co.id (HTTP '.$response->status().').',
+                ];
+            }
+
+            $payload = $response->json();
+            if (! is_array($payload) || empty($payload['success']) || ! is_array($payload['data'] ?? null)) {
+                return [
+                    'ok' => false,
+                    'articles' => [],
+                    'error' => 'Format respons API internal.ardata.co.id tidak sesuai.',
+                ];
+            }
+
+            $cutoff = now()->timezone('Asia/Jakarta')->subDays(max(0, $days - 1))->toDateString();
+            $articles = [];
+
+            foreach ($payload['data'] as $row) {
+                if (! is_array($row)) {
+                    continue;
+                }
+
+                $articleDate = trim((string) ($row['articleDate'] ?? ''));
+                if ($date !== null && $date !== '') {
+                    if ($articleDate !== $date) {
+                        continue;
+                    }
+                } elseif ($articleDate !== '' && $articleDate < $cutoff) {
+                    continue;
+                }
+
+                $resultStatus = strtoupper(trim((string) ($row['resultStatus'] ?? 'PENDING')));
+                if ($status !== null && $status !== '' && $resultStatus !== strtoupper($status)) {
+                    continue;
+                }
+
+                $resultUrl = isset($row['resultUrl']) && is_string($row['resultUrl']) && trim($row['resultUrl']) !== ''
+                    ? trim($row['resultUrl'])
+                    : null;
+
+                $articles[] = [
+                    'id' => (int) ($row['id'] ?? 0),
+                    'article_date' => $articleDate,
+                    'pic_name' => trim((string) ($row['picName'] ?? '-')),
+                    'topic' => trim((string) ($row['topic'] ?? '-')),
+                    'post_at' => trim((string) ($row['postAt'] ?? '-')),
+                    'result_status' => $resultStatus,
+                    'result_url' => $resultUrl,
+                    'updated_at' => $row['updatedAt'] ?? null,
+                ];
+            }
+
+            usort($articles, static function (array $a, array $b): int {
+                $dateCmp = strcmp($b['article_date'], $a['article_date']);
+                if ($dateCmp !== 0) {
+                    return $dateCmp;
+                }
+
+                $aDone = $a['result_status'] === 'SELESAI' ? 0 : 1;
+                $bDone = $b['result_status'] === 'SELESAI' ? 0 : 1;
+                if ($aDone !== $bDone) {
+                    return $aDone <=> $bDone;
+                }
+
+                return $b['id'] <=> $a['id'];
+            });
+
+            $articles = $this->attachLocalSeoStatus($articles);
+
+            return [
+                'ok' => true,
+                'articles' => $articles,
+                'error' => null,
+            ];
+        } catch (Throwable $e) {
+            return [
+                'ok' => false,
+                'articles' => [],
+                'error' => 'Gagal menghubungi internal.ardata.co.id: '.$e->getMessage(),
+            ];
+        }
+    }
+
+    /**
+     * Sync finished article URLs into matching SeoProperty seo_urls rows when the target domain exists in Ardata Monitor.
+     *
+     * @param  array<int, array<string, mixed>>  $articles
+     */
+    public function syncFinishedUrlsToSeoProperties(array $articles): int
+    {
+        $websites = Website::query()->with('seoProperty')->get();
+        $propertyByHost = [];
+
+        foreach ($websites as $website) {
+            $host = strtolower((string) (parse_url($website->url, PHP_URL_HOST) ?: ''));
+            $host = preg_replace('/^www\./i', '', $host) ?: $host;
+            if ($host !== '' && $website->seoProperty) {
+                $propertyByHost[$host] = $website->seoProperty;
+            }
+        }
+
+        $added = 0;
+
+        foreach ($articles as $article) {
+            if (($article['result_status'] ?? '') !== 'SELESAI' || empty($article['result_url'])) {
+                continue;
+            }
+
+            $url = (string) $article['result_url'];
+            $host = strtolower((string) (parse_url($url, PHP_URL_HOST) ?: ''));
+            $host = preg_replace('/^www\./i', '', $host) ?: $host;
+
+            /** @var SeoProperty|null $property */
+            $property = $propertyByHost[$host] ?? null;
+            if (! $property) {
+                continue;
+            }
+
+            $normalized = SeoUrl::normalizeStoredUrl($url);
+            $hash = SeoUrl::makeUrlHash($normalized);
+
+            $row = SeoUrl::query()->firstOrCreate(
+                ['seo_property_id' => $property->id, 'url_hash' => $hash],
+                [
+                    'url' => $normalized,
+                    'source' => 'manual',
+                    'index_status' => 'pending',
+                    'is_indexable' => true,
+                    'in_sitemap' => false,
+                ]
+            );
+
+            if ($row->wasRecentlyCreated) {
+                $added++;
+            }
+        }
+
+        return $added;
+    }
+
+    /**
+     * Attach local SeoUrl index status if the article URL is already tracked in Ardata Monitor.
+     *
+     * @param  array<int, array<string, mixed>>  $articles
+     * @return array<int, array<string, mixed>>
+     */
+    protected function attachLocalSeoStatus(array $articles): array
+    {
+        $hashes = [];
+        foreach ($articles as $article) {
+            if (! empty($article['result_url'])) {
+                $normalized = SeoUrl::normalizeStoredUrl((string) $article['result_url']);
+                $hashes[] = SeoUrl::makeUrlHash($normalized);
+            }
+        }
+
+        /** @var Collection<string, SeoUrl> $seoByHash */
+        $seoByHash = $hashes !== []
+            ? SeoUrl::query()->whereIn('url_hash', array_values(array_unique($hashes)))->get()->keyBy('url_hash')
+            : collect();
+
+        foreach ($articles as &$article) {
+            $article['index_status'] = null;
+            if (! empty($article['result_url'])) {
+                $normalized = SeoUrl::normalizeStoredUrl((string) $article['result_url']);
+                $hash = SeoUrl::makeUrlHash($normalized);
+                $seoUrl = $seoByHash->get($hash);
+                if ($seoUrl) {
+                    $article['index_status'] = $seoUrl->index_status;
+                }
+            }
+        }
+        unset($article);
+
+        return $articles;
+    }
+}

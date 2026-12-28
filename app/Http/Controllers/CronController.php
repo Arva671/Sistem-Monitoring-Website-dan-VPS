@@ -56,6 +56,22 @@ class CronController extends Controller
         ]);
     }
 
+    public function articles(Request $request): JsonResponse
+    {
+        if ($denied = $this->authorizeCron($request)) {
+            return $denied;
+        }
+
+        Artisan::call('articles:send-recap');
+
+        return response()->json([
+            'ok' => true,
+            'task' => 'articles:send-recap',
+            'output' => trim(Artisan::output()),
+            'ran_at' => now()->toIso8601String(),
+        ]);
+    }
+
     public function prune(Request $request): JsonResponse
     {
         if ($denied = $this->authorizeCron($request)) {

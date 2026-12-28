@@ -510,6 +510,131 @@ class FonnteService
     }
 
     /**
+     * Build daily published articles recap message from internal.ardata.co.id.
+     *
+     * @param  array<int, array<string, mixed>>  $articles
+     */
+    public function buildDailyArticlesMessage(array $articles, string $date): string
+    {
+        $dt = Carbon::parse($date, 'Asia/Jakarta');
+        $month = self::MONTHS_ID[(int) $dt->format('n')] ?? $dt->format('M');
+        $dateLabel = sprintf('%s %s %s', $dt->format('d'), $month, $dt->format('Y'));
+
+        $finished = array_values(array_filter(
+            $articles,
+            static fn (array $a): bool => ($a['result_status'] ?? '') === 'SELESAI'
+        ));
+        $pending = count($articles) - count($finished);
+
+        $lines = [
+            '[REKAP ARTIKEL TERBARU — PT ARDATA MEDIA]',
+            sprintf('Tanggal: %s (Jam 21:00 WIB)', $dateLabel),
+            sprintf('Total Terbit: %d artikel | Belum Selesai: %d', count($finished), max(0, $pending)),
+            '',
+        ];
+
+        if ($finished === []) {
+            $lines[] = 'Belum ada artikel berstatus SELESAI pada tanggal ini.';
+        } else {
+            $limit = 35;
+            foreach (array_slice($finished, 0, $limit) as $idx => $item) {
+                $url = $item['result_url'] ?: ('https://'.$item['post_at']);
+                $lines[] = sprintf('%d. *%s* (%s)', $idx + 1, $item['post_at'], $item['pic_name']);
+                $lines[] = '   '.$item['topic'];
+                $lines[] = '   '.$url;
+            }
+            if (count($finished) > $limit) {
+                $lines[] = '';
+                $lines[] = sprintf('...dan %d artikel lainnya. Cek lengkapnya di Ardata Monitor → Artikel Terbaru.', count($finished) - $limit);
+            }
+        }
+
+        $lines[] = '';
+        $lines[] = 'Silakan cek status index di Ardata Monitor atau lakukan Request Indexing di GSC untuk artikel yang belum terindeks.';
+
+        return implode("\n", $lines);
+    }
+
+    /**
+     * Fetch today's published articles from internal.ardata.co.id, sync finished URLs, and send WA recap.
+     *
+     * @return array{ok: bool, sent: bool, count: int, synced_urls: int, message: string}
+     */
+    public function sendDailyArticlesRecap(?string $date = null): array
+    {
+        $targetDate = $date ?: now()->timezone('Asia/Jakarta')->toDateString();
+        $setting = WhatsappSetting::current();
+        $token = $setting->safeFonnteToken();
+
+        if (! $setting->is_active || empty($token) || empty($setting->target_recipient)) {
+            return [
+                'ok' => false,
+                'sent' => false,
+                'count' => 0,
+                'synced_urls' => 0,
+                'message' => 'Token Fonnte atau Target WhatsApp (Nomor / ID Grup) belum dikonfigurasi.',
+            ];
+        }
+
+        $articleService = app(InternalArticleService::class);
+        $fetched = $articleService->fetchArticles($targetDate, null, 7);
+        if (! $fetched['ok']) {
+            return [
+                'ok' => false,
+                'sent' => false,
+                'count' => 0,
+                'synced_urls' => 0,
+                'message' => $fetched['error'] ?: 'Gagal mengambil data artikel dari internal.ardata.co.id.',
+            ];
+        }
+
+        $articles = $fetched['articles'];
+        $synced = $articleService->syncFinishedUrlsToSeoProperties($articles);
+        $finishedCount = count(array_filter(
+            $articles,
+            static fn (array $a): bool => ($a['result_status'] ?? '') === 'SELESAI'
+        ));
+
+        $message = $this->buildDailyArticlesMessage($articles, $targetDate);
+        $dispatch = $this->dispatchToFonnte(
+            $token,
+            $setting->target_recipient,
+            $message,
+            [
+                'error_log_id' => null,
+                'target_type' => 'system',
+                'target_id' => null,
+                'target_name' => 'Rekap Artikel Terbaru '.$targetDate,
+                'alert_type' => 'recap',
+            ]
+        );
+
+        if ($dispatch['success']) {
+            return [
+                'ok' => true,
+                'sent' => true,
+                'count' => $finishedCount,
+                'synced_urls' => $synced,
+                'message' => sprintf(
+                    'Rekap %d artikel terbit (%s) berhasil dikirim ke %s (%d URL baru disinkronkan).',
+                    $finishedCount,
+                    $targetDate,
+                    $setting->target_recipient,
+                    $synced
+                ),
+            ];
+        }
+
+        return [
+            'ok' => false,
+            'sent' => false,
+            'count' => $finishedCount,
+            'synced_urls' => $synced,
+            'message' => $dispatch['message'],
+        ];
+    }
+
+    /**
      * Send a test message using either explicitly provided credentials or saved settings.
      *
      * @return array{success: bool, status_code: int, message: string, details?: mixed}

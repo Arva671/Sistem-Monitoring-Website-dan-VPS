@@ -130,6 +130,23 @@
                 </a>
 
                 <a
+                    href="{{ route('articles.index') }}"
+                    title="Artikel Terbaru"
+                    @if(request()->routeIs('articles.*')) aria-current="page" @endif
+                >
+                    <svg aria-hidden="true" class="icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M4 5.5A1.5 1.5 0 0 1 5.5 4h13A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5Z"></path>
+                        <path d="M8 9h8M8 13h8M8 17h5"></path>
+                    </svg>
+                    <span>Artikel Terbaru</span>
+                    @if(request()->routeIs('articles.*'))
+                        <svg aria-hidden="true" class="icon nav-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="m9 6.5 5.5 5.5L9 17.5"></path>
+                        </svg>
+                    @endif
+                </a>
+
+                <a
                     href="{{ route('vps.index') }}"
                     title="Server VPS"
                     @if(request()->routeIs('vps.*')) aria-current="page" @endif
