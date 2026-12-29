@@ -532,19 +532,19 @@ class FonnteService
         ));
 
         $lines = [
-            '[REKAP ARTIKEL TERBARU — PT ARDATA MEDIA]',
-            sprintf('Tanggal: %s | Total: %d artikel', $dateLabel, count($finished)),
-            '',
+            sprintf('*REKAP ARTIKEL TERBIT — %s (%d Artikel)*', $dateLabel, count($finished)),
         ];
 
         $limit = 150;
         foreach (array_slice($finished, 0, $limit) as $idx => $item) {
-            $lines[] = sprintf('%d. %s', $idx + 1, $item['topic']);
+            $cleanTitle = trim(str_replace('*', '', (string) ($item['topic'] ?? '-')));
+            $lines[] = '';
+            $lines[] = sprintf('%d. *%s*', $idx + 1, $cleanTitle);
             $lines[] = (string) $item['result_url'];
         }
         if (count($finished) > $limit) {
             $lines[] = '';
-            $lines[] = sprintf('...dan %d artikel lainnya.', count($finished) - $limit);
+            $lines[] = sprintf('_...dan %d artikel lainnya._', count($finished) - $limit);
         }
 
         return implode("\n", $lines);

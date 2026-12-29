@@ -114,7 +114,7 @@ class InternalArticleRecapTest extends TestCase
         $this->assertSame(1, $res['count']);
 
         $history = AlertHistory::query()->latest('id')->firstOrFail();
-        $this->assertStringContainsString("1. Artikel Baru Ardata\nhttps://ardata.co.id/artikel-baru/", $history->message);
+        $this->assertStringContainsString("1. *Artikel Baru Ardata*\nhttps://ardata.co.id/artikel-baru/", $history->message);
         $this->assertStringNotContainsString('(Arva)', $history->message);
     }
 
