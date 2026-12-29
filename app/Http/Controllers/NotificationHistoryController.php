@@ -61,10 +61,14 @@ class NotificationHistoryController extends Controller
         }
 
         $alerts = $alertsQuery->limit(50)->get()->map(function (AlertHistory $item): array {
-            $typeMeta = match ($item->alert_type) {
-                'recap' => ['label' => 'Rekap Error 3 Jam', 'tone' => 'tone-warn'],
-                'recovery' => ['label' => 'Pemulihan Sistem', 'tone' => 'tone-ok'],
-                'test' => ['label' => 'Uji Coba Gateway', 'tone' => 'tone-accent'],
+            $isArticleRecap = $item->alert_type === 'recap'
+                && str_starts_with((string) $item->target_name, 'Rekap Artikel');
+
+            $typeMeta = match (true) {
+                $isArticleRecap => ['label' => 'Rekap Artikel Terbaru', 'tone' => 'tone-ok'],
+                $item->alert_type === 'recap' => ['label' => 'Rekap Error 3 Jam', 'tone' => 'tone-warn'],
+                $item->alert_type === 'recovery' => ['label' => 'Pemulihan Sistem', 'tone' => 'tone-ok'],
+                $item->alert_type === 'test' => ['label' => 'Uji Coba Gateway', 'tone' => 'tone-accent'],
                 default => ['label' => 'Alert Insiden', 'tone' => 'tone-danger'],
             };
 

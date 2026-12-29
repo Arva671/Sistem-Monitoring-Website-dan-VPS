@@ -46,6 +46,15 @@ class CronController extends Controller
             return $denied;
         }
 
+        if (! config('services.fonnte.error_recap_enabled', false)) {
+            return response()->json([
+                'ok' => true,
+                'task' => 'monitor:whatsapp-recap',
+                'output' => 'Notifikasi error website & VPS ke WhatsApp sedang dinonaktifkan.',
+                'ran_at' => now()->toIso8601String(),
+            ]);
+        }
+
         Artisan::call('monitor:whatsapp-recap');
 
         return response()->json([
@@ -62,7 +71,10 @@ class CronController extends Controller
             return $denied;
         }
 
-        Artisan::call('articles:send-recap');
+        $date = trim($request->string('date')->toString());
+        $params = $date !== '' ? ['--date' => $date] : ['--auto' => true];
+
+        Artisan::call('articles:send-recap', $params);
 
         return response()->json([
             'ok' => true,

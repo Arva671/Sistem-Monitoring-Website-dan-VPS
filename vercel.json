@@ -5,9 +5,16 @@
   "outputDirectory": "public",
   "functions": {
     "api/index.php": {
-      "runtime": "vercel-php@0.7.3"
+      "runtime": "vercel-php@0.7.3",
+      "maxDuration": 60
     }
   },
+  "crons": [
+    {
+      "path": "/cron/articles",
+      "schedule": "0 14 * * *"
+    }
+  ],
   "routes": [
     {
       "src": "/build/(.*)",

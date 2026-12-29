@@ -51,12 +51,12 @@ class WhatsappSetting extends Model
             'fonnte_token' => null,
             'target_recipient' => null,
             'is_active' => true,
-            'trigger_website_down' => true,
-            'trigger_redirect' => true,
-            'trigger_login_failed' => true,
-            'trigger_vps_full' => true,
+            'trigger_website_down' => false,
+            'trigger_redirect' => false,
+            'trigger_login_failed' => false,
+            'trigger_vps_full' => false,
             'alert_cooldown_minutes' => 60,
-            'notify_on_recovery' => true,
+            'notify_on_recovery' => false,
         ]);
     }
 

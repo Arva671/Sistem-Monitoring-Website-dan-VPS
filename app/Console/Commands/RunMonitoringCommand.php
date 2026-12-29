@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Models\VpsServer;
 use App\Models\Website;
+use App\Services\FonnteService;
 use App\Services\VpsMonitorService;
 use App\Services\WebsiteMonitorService;
 use Illuminate\Console\Command;
@@ -22,7 +23,8 @@ class RunMonitoringCommand extends Command
 
     public function __construct(
         protected WebsiteMonitorService $websiteMonitorService,
-        protected VpsMonitorService $vpsMonitorService
+        protected VpsMonitorService $vpsMonitorService,
+        protected FonnteService $fonnteService
     ) {
         parent::__construct();
     }
@@ -108,6 +110,14 @@ class RunMonitoringCommand extends Command
                 $vpsStats['resolved'],
                 $vpsStats['skipped']
             ));
+        }
+
+        if ($type === 'all' && ! app()->runningUnitTests() && ! Cache::has('articles:auto_recap_checked_recently')) {
+            Cache::put('articles:auto_recap_checked_recently', true, 600);
+            $recapResult = $this->fonnteService->sendScheduledArticlesRecap(allowTodayBefore21: false);
+            if ($recapResult['sent']) {
+                $this->info($recapResult['message']);
+            }
         }
 
         return self::SUCCESS;

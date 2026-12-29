@@ -7,7 +7,9 @@ use Illuminate\Console\Command;
 
 class SendArticleRecapCommand extends Command
 {
-    protected $signature = 'articles:send-recap {--date= : Tanggal artikel (YYYY-MM-DD, default hari ini WIB)}';
+    protected $signature = 'articles:send-recap
+        {--date= : Tanggal artikel (YYYY-MM-DD, default hari ini WIB)}
+        {--auto : Mode jadwal otomatis 21:00 WIB dengan proteksi duplikat dan catch-up lewat tengah malam}';
 
     protected $description = 'Ambil artikel terbaru dari internal.ardata.co.id, sinkronkan ke SEO URL, dan kirim rekap harian ke WhatsApp.';
 
@@ -20,7 +22,11 @@ class SendArticleRecapCommand extends Command
     public function handle(): int
     {
         $date = $this->option('date');
-        $result = $this->fonnteService->sendDailyArticlesRecap(is_string($date) && $date !== '' ? $date : null);
+        $hasExplicitDate = is_string($date) && trim($date) !== '';
+
+        $result = ($this->option('auto') && ! $hasExplicitDate)
+            ? $this->fonnteService->sendScheduledArticlesRecap(allowTodayBefore21: true)
+            : $this->fonnteService->sendDailyArticlesRecap($hasExplicitDate ? trim((string) $date) : null);
 
         $this->info($result['message']);
 

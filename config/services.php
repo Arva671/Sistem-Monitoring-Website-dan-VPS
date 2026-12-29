@@ -4,6 +4,7 @@ return [
 
     'fonnte' => [
         'endpoint' => env('FONNTE_API_URL', 'https://api.fonnte.com/send'),
+        'error_recap_enabled' => filter_var(env('FONNTE_ERROR_RECAP_ENABLED', false), FILTER_VALIDATE_BOOL),
     ],
 
     'ai' => [

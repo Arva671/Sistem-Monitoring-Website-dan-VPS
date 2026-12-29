@@ -2,12 +2,11 @@ name: Ardata Monitor Auto Cron
 
 on:
   schedule:
-    # Cek Website & VPS otomatis setiap 15 menit
-    - cron: '*/15 * * * *'
-    # Kirim Rekap WhatsApp Fonnte otomatis setiap 3 jam
-    - cron: '0 */3 * * *'
-    # Kirim Rekap Artikel Terbaru (internal.ardata.co.id) setiap hari pukul 21:00 WIB (14:00 UTC)
-    - cron: '0 14 * * *'
+    # Cek Website & VPS otomatis setiap 15 menit (menit 2,17,32,47 agar tidak antre di menit 0)
+    - cron: '2,17,32,47 * * * *'
+    # Kirim Rekap Artikel Terbaru (internal.ardata.co.id) pukul 21:05 WIB & backup 21:35 WIB (idempotent, tidak duplikat)
+    - cron: '5 14 * * *'
+    - cron: '35 14 * * *'
     # Hapus log lama >30 hari setiap hari pukul 02:00 WIB (19:00 UTC)
     - cron: '0 19 * * *'
   workflow_dispatch:
@@ -17,19 +16,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Trigger Monitor (Website & VPS)
-        if: github.event.schedule == '*/15 * * * *' || github.event_name == 'workflow_dispatch'
+        if: github.event.schedule == '2,17,32,47 * * * *' || github.event_name == 'workflow_dispatch'
         run: |
           curl -fsS -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" \
             "https://monitoring-web-vps.vercel.app/cron/monitor"
 
-      - name: Trigger WhatsApp 3-Hour Recap
-        if: github.event.schedule == '0 */3 * * *' || github.event_name == 'workflow_dispatch'
-        run: |
-          curl -fsS -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" \
-            "https://monitoring-web-vps.vercel.app/cron/recap"
-
       - name: Trigger Daily 21:00 WIB Article Recap
-        if: github.event.schedule == '0 14 * * *'
+        if: github.event.schedule == '5 14 * * *' || github.event.schedule == '35 14 * * *' || github.event_name == 'workflow_dispatch'
         run: |
           curl -fsS -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" \
             "https://monitoring-web-vps.vercel.app/cron/articles"

@@ -12,8 +12,9 @@ Schedule::command('monitor:run')
     ->everyMinute()
     ->withoutOverlapping(10);
 
-Schedule::command('monitor:whatsapp-recap')
-    ->everyThreeHours()
+Schedule::command('articles:send-recap --auto')
+    ->dailyAt('21:00')
+    ->timezone('Asia/Jakarta')
     ->withoutOverlapping(10);
 
 Schedule::command('monitor:prune-logs --days=30')

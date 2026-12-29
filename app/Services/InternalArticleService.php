@@ -6,7 +6,8 @@ use App\Models\SeoProperty;
 use App\Models\SeoUrl;
 use App\Models\Website;
 use App\Support\MonitorHttp;
-use Carbon\Carbon;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Collection;
 use Throwable;
 
@@ -22,7 +23,14 @@ class InternalArticleService
     public function fetchArticles(?string $date = null, ?string $status = null, int $days = 7): array
     {
         try {
-            $response = MonitorHttp::json(15, 8)->get(self::API_URL);
+            $response = MonitorHttp::json(20, 10)
+                ->retry(
+                    [500, 1200],
+                    static fn (Throwable $e): bool => $e instanceof ConnectionException
+                        || ($e instanceof RequestException && $e->response->serverError()),
+                    throw: false
+                )
+                ->get(self::API_URL);
 
             if (! $response->successful()) {
                 return [
@@ -128,7 +136,7 @@ class InternalArticleService
             }
         }
 
-        $added = 0;
+        $candidates = [];
 
         foreach ($articles as $article) {
             if (($article['result_status'] ?? '') !== 'SELESAI' || empty($article['result_url'])) {
@@ -147,24 +155,55 @@ class InternalArticleService
 
             $normalized = SeoUrl::normalizeStoredUrl($url);
             $hash = SeoUrl::makeUrlHash($normalized);
+            $dedupeKey = $property->id.':'.$hash;
 
-            $row = SeoUrl::query()->firstOrCreate(
-                ['seo_property_id' => $property->id, 'url_hash' => $hash],
-                [
-                    'url' => $normalized,
-                    'source' => 'manual',
-                    'index_status' => 'pending',
-                    'is_indexable' => true,
-                    'in_sitemap' => false,
-                ]
-            );
-
-            if ($row->wasRecentlyCreated) {
-                $added++;
-            }
+            $candidates[$dedupeKey] = [
+                'seo_property_id' => $property->id,
+                'url_hash' => $hash,
+                'url' => $normalized,
+            ];
         }
 
-        return $added;
+        if ($candidates === []) {
+            return 0;
+        }
+
+        $hashes = array_values(array_unique(array_column($candidates, 'url_hash')));
+        $propertyIds = array_values(array_unique(array_column($candidates, 'seo_property_id')));
+
+        $existingKeys = SeoUrl::query()
+            ->whereIn('seo_property_id', $propertyIds)
+            ->whereIn('url_hash', $hashes)
+            ->get(['seo_property_id', 'url_hash'])
+            ->mapWithKeys(static fn (SeoUrl $row): array => [($row->seo_property_id.':'.$row->url_hash) => true])
+            ->all();
+
+        $now = now();
+        $rowsToInsert = [];
+
+        foreach ($candidates as $key => $candidate) {
+            if (isset($existingKeys[$key])) {
+                continue;
+            }
+
+            $rowsToInsert[] = [
+                'seo_property_id' => $candidate['seo_property_id'],
+                'url' => $candidate['url'],
+                'url_hash' => $candidate['url_hash'],
+                'source' => 'manual',
+                'index_status' => 'pending',
+                'is_indexable' => true,
+                'in_sitemap' => false,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ];
+        }
+
+        if ($rowsToInsert === []) {
+            return 0;
+        }
+
+        return SeoUrl::query()->insertOrIgnore($rowsToInsert);
     }
 
     /**

@@ -18,7 +18,7 @@
         <header class="page-header">
             <div>
                 <h1>Integrasi WhatsApp (Fonnte)</h1>
-                <p>Pengaturan gateway rekap notifikasi error otomatis setiap 3 jam ke tim IT PT Ardata Media</p>
+                <p>Pengaturan gateway rekap otomatis artikel terbaru pukul 21:00 WIB ke grup WhatsApp PT Ardata Media</p>
             </div>
             <div class="header-actions">
                 <span class="badge {{ $gatewayBadge['tone'] }}">
@@ -47,7 +47,7 @@
                     </span>
                     <div>
                         <h2>Konfigurasi API Gateway Fonnte</h2>
-                        <p>Error tidak dikirim satu per satu — seluruh gangguan direkap dan dikirim otomatis setiap 3 jam.</p>
+                        <p>Rekap artikel terbaru dikirim otomatis setiap pukul 21:00 WIB. Notifikasi error website &amp; VPS dimatikan secara default agar tidak mengganggu grup.</p>
                     </div>
                 </header>
 

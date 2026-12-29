@@ -8,6 +8,8 @@ use App\Models\VpsServer;
 use App\Models\Website;
 use App\Models\WhatsappSetting;
 use Carbon\Carbon;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Http;
 use Throwable;
@@ -276,6 +278,10 @@ class FonnteService
 
         if (! ($setting->is_active ?? true)) {
             return ['sent' => false, 'reason' => 'Notifikasi WhatsApp Fonnte sedang dinonaktifkan.'];
+        }
+
+        if (! ($setting->trigger_website_down ?? false)) {
+            return ['sent' => false, 'reason' => 'Pemicu notifikasi error website sedang dinonaktifkan.'];
         }
 
         if ($token === '' || empty($setting->target_recipient)) {
@@ -550,6 +556,67 @@ class FonnteService
     }
 
     /**
+     * Check whether the scheduled 21:00 WIB daily article recap for a specific date has already been sent.
+     */
+    public function hasScheduledArticlesRecapBeenSent(string $date): bool
+    {
+        $windowStartUtc = Carbon::parse($date.' 21:00:00', 'Asia/Jakarta')->utc();
+
+        return AlertHistory::query()
+            ->where('target_type', 'system')
+            ->where('target_name', 'Rekap Artikel Terbaru '.$date)
+            ->where('alert_type', 'recap')
+            ->where('is_success', true)
+            ->where('sent_at', '>=', $windowStartUtc)
+            ->exists();
+    }
+
+    /**
+     * Run scheduled 21:00 WIB article recap with idempotency protection and automatic next-morning
+     * catch-up when external cron runners (e.g. GitHub Actions) execute past midnight WIB.
+     *
+     * @return array{ok: bool, sent: bool, count: int, synced_urls: int, message: string}
+     */
+    public function sendScheduledArticlesRecap(bool $allowTodayBefore21 = false, ?Carbon $referenceTime = null): array
+    {
+        $nowWib = ($referenceTime ?? now())->copy()->timezone('Asia/Jakarta');
+        $today = $nowWib->toDateString();
+
+        if ($nowWib->hour >= 21) {
+            if ($this->hasScheduledArticlesRecapBeenSent($today)) {
+                return [
+                    'ok' => true,
+                    'sent' => false,
+                    'count' => 0,
+                    'synced_urls' => 0,
+                    'message' => sprintf('Rekap artikel %s (jadwal 21:00 WIB) sudah terkirim sebelumnya.', $today),
+                ];
+            }
+
+            return $this->sendDailyArticlesRecap($today);
+        }
+
+        if ($nowWib->hour < 12) {
+            $yesterday = $nowWib->copy()->subDay()->toDateString();
+            if (! $this->hasScheduledArticlesRecapBeenSent($yesterday)) {
+                return $this->sendDailyArticlesRecap($yesterday);
+            }
+        }
+
+        if ($allowTodayBefore21) {
+            return $this->sendDailyArticlesRecap($today);
+        }
+
+        return [
+            'ok' => true,
+            'sent' => false,
+            'count' => 0,
+            'synced_urls' => 0,
+            'message' => 'Belum memasuki jadwal rekap artikel pukul 21:00 WIB.',
+        ];
+    }
+
+    /**
      * Fetch today's published articles from internal.ardata.co.id, sync finished URLs, and send WA recap.
      *
      * @return array{ok: bool, sent: bool, count: int, synced_urls: int, message: string}
@@ -693,7 +760,18 @@ class FonnteService
         $endpoint = (string) config('services.fonnte.endpoint', 'https://api.fonnte.com/send');
 
         try {
-            $response = Http::timeout(12)
+            $response = Http::connectTimeout(8)
+                ->timeout(15)
+                ->withoutVerifying()
+                ->withOptions([
+                    'force_ip_resolve' => 'v4',
+                ])
+                ->retry(
+                    [400, 1200],
+                    static fn (Throwable $e): bool => $e instanceof ConnectionException
+                        || ($e instanceof RequestException && in_array($e->response->status(), [502, 503, 504], true)),
+                    throw: false
+                )
                 ->withHeaders([
                     'Authorization' => $token,
                 ])
@@ -709,7 +787,9 @@ class FonnteService
             $fonnteOk = $response->successful() && in_array($statusFlag, [true, 1, 'true', '1'], true);
 
             if ($fonnteOk) {
-                $okMessage = 'Pesan uji coba WhatsApp berhasil dikirim ke '.$recipient.' melalui Fonnte.';
+                $okMessage = ($historyContext['alert_type'] ?? '') === 'test'
+                    ? 'Pesan uji coba WhatsApp berhasil dikirim ke '.$recipient.' melalui Fonnte.'
+                    : 'Pesan WhatsApp berhasil dikirim ke '.$recipient.' melalui Fonnte.';
                 $this->recordHistory($historyContext, $recipient, $message, true, $response->status(), is_array($payload) ? $payload : null, null);
 
                 return [

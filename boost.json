@@ -1,8 +1,15 @@
 {
+    "agents": [
+        "antigravity",
+        "claude_code"
+    ],
     "cloud": true,
     "guidelines": true,
     "skills": [
         "infer-conventions",
-        "deploying-to-cloud"
+        "deploying-to-cloud",
+        "laravel-best-practices",
+        "testing-best-practices",
+        "tailwindcss-development"
     ]
 }
