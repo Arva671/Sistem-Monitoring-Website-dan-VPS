@@ -112,6 +112,10 @@ class InternalArticleRecapTest extends TestCase
         $this->assertTrue($res['ok']);
         $this->assertTrue($res['sent']);
         $this->assertSame(1, $res['count']);
+
+        $history = AlertHistory::query()->latest('id')->firstOrFail();
+        $this->assertStringContainsString("1. Artikel Baru Ardata\nhttps://ardata.co.id/artikel-baru/", $history->message);
+        $this->assertStringNotContainsString('(Arva)', $history->message);
     }
 
     public function test_scheduled_article_recap_catches_up_after_midnight_delay_and_prevents_duplicates(): void

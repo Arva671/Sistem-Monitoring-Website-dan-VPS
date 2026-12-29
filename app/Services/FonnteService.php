@@ -533,24 +533,19 @@ class FonnteService
 
         $lines = [
             '[REKAP ARTIKEL TERBARU — PT ARDATA MEDIA]',
-            sprintf('Tanggal: %s (Jam 21:00 WIB)', $dateLabel),
-            sprintf('Total Artikel Terbit: %d artikel', count($finished)),
+            sprintf('Tanggal: %s | Total: %d artikel', $dateLabel, count($finished)),
             '',
         ];
 
-        $limit = 35;
+        $limit = 150;
         foreach (array_slice($finished, 0, $limit) as $idx => $item) {
-            $lines[] = sprintf('%d. *%s* (%s)', $idx + 1, $item['post_at'], $item['pic_name']);
-            $lines[] = '   '.$item['topic'];
-            $lines[] = '   '.$item['result_url'];
+            $lines[] = sprintf('%d. %s', $idx + 1, $item['topic']);
+            $lines[] = (string) $item['result_url'];
         }
         if (count($finished) > $limit) {
             $lines[] = '';
-            $lines[] = sprintf('...dan %d artikel lainnya. Cek lengkapnya di Ardata Monitor → Artikel Terbaru.', count($finished) - $limit);
+            $lines[] = sprintf('...dan %d artikel lainnya.', count($finished) - $limit);
         }
-
-        $lines[] = '';
-        $lines[] = 'Silakan cek status index di Ardata Monitor atau lakukan Request Indexing di GSC untuk artikel yang belum terindeks.';
 
         return implode("\n", $lines);
     }
